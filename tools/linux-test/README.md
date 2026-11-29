@@ -34,6 +34,7 @@ tools/linux-test/run.sh exec /src/tools/linux-test/start-services.sh
 | `t2d-dbus.sh`, `nm_dbus.py` | D-Bus `Update2(TO_DISK)` + `Reapply` 흐름 (LINUX.md 6절 그대로) |
 | `t3-polkit.sh` | polkit 정책 + pkexec (root, 일반 사용자 거부, 규칙으로 허용 흉내) |
 | `t4-step2.sh` | 2단계: 진짜 도우미와 `packaging/linux/` 정책을 설치하고 `cargo test --include-ignored` (netlink·도우미·pkexec 통합 시험 포함) |
+| `t4-nm-rust.sh` | 3단계: NM 백엔드(`nm::container_tests`, root)와 화면 흐름(`app::container_tests`: 영구 추가·편집·한 번에 삭제), 일반 사용자의 NM polkit 거부·허용. 처음 한 번 컨테이너에 `dnsmasq-base` 를 설치하고 NM 자동 유선 연결 설정(`conf.d/95-routeworker-autodefault.conf`)을 넣는다 |
 | `../fixtures/` | 샘플 `.policy`, 가짜 도우미, 시험용 polkit 규칙 |
 
 ### 시험용 환경 변수 (일반 사용에서는 무시된다)
@@ -41,6 +42,7 @@ tools/linux-test/run.sh exec /src/tools/linux-test/start-services.sh
 | 변수 | 뜻 | 받는 조건 |
 | --- | --- | --- |
 | `ROUTEWORKER_CONTAINER_TESTS=1` | 라우트를 바꾸는 `#[ignore]` 시험(`src/platform/linux/container_tests.rs`, `tests/linux_helper.rs`)이 실제로 돈다 | 이 값 + `/.dockerenv` + 호스트 이름 `routeworker-test` + root. 하나라도 아니면 SKIP 으로 통과 |
+| `RW_NM_CONTAINER=1` | NM 을 바꾸는 `#[ignore]` 시험(`src/platform/linux/nm/container_tests.rs`, `src/app/container_tests.rs`)이 실제로 돈다. `RW_NM_EXPECT=denied/allowed` 는 일반 사용자 시험의 기대값 | 이 값 + `/.dockerenv`. 시험마다 root(대부분) 또는 일반 사용자(`nm_nonroot_user`)를 따로 요구하고, `app::container_tests` 는 호스트 이름 `routeworker-test` 도 본다 |
 | `ROUTEWORKER_TEST_HELPER=<경로>` | 앱이 도우미를 pkexec 없이 그 경로로 직접 띄운다 | **디버그 빌드이면서 root** 일 때만. 릴리스 빌드와 일반 사용자 실행에서는 읽지 않는다 |
 
 `t4-step2.sh` 는 `ROUTEWORKER_TEST_HELPER` 에 실행마다 `/tmp/rw-helper-runs.log` 에 한 줄을 남기는 래퍼를 준다(배치 = 도우미 한 번을 센다).
