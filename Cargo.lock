@@ -2847,6 +2847,7 @@ dependencies = [
  "windows-registry",
  "winit",
  "winresource",
+ "zbus",
 ]
 
 [[package]]
