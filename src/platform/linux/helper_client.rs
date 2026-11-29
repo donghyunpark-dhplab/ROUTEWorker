@@ -8,12 +8,24 @@
 //!
 //! - `ROUTEWORKER_TEST_HELPER=<도우미 경로>`: pkexec 없이 그 파일을 직접 실행한다.
 //!   **디버그 빌드이면서 root 로 실행할 때만** 받는다 (컨테이너 시험용, `tools/linux-test/README.md`).
-//!   릴리스 빌드와 일반 사용자 실행에서는 읽지도 않는다. 그 밖의 환경 변수는 보지 않는다.
+//!   릴리스 빌드와 일반 사용자 실행에서는 읽지도 않는다.
+//!
+//! # AppImage 판은 언제나 보기 전용 (docs/LINUX.md 1·9절)
+//!
+//! AppImage 로 실행하면 이 PC 에 .deb 의 도우미가 설치되어 있어도 쓰지 않는다 (판이 다르면 도우미 명령 형식이
+//! 어긋날 수 있다). AppImage 실행은 두 가지로 알아본다 (하나라도 맞으면 AppImage):
+//!
+//! - AppImage 런타임이 넣는 `APPIMAGE` 환경 변수 (FUSE 로 연 경우와 `--appimage-extract-and-run`·
+//!   `APPIMAGE_EXTRACT_AND_RUN=1` 모두 넣는다).
+//! - 실행 파일이 AppDir 모양(`<폴더>/usr/bin/routeworker` 옆에 `<폴더>/AppRun`)인 곳에 있음.
+//!   `--appimage-extract` 로 푼 `squashfs-root/` 를 직접 실행해 환경 변수가 없는 경우를 막는다.
 
 use std::cell::RefCell;
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::OnceLock;
 
 use super::proto::{self, Request, Response};
 
@@ -51,8 +63,40 @@ fn test_override() -> Option<PathBuf> {
     is_file(&path).then_some(path)
 }
 
+/// AppImage 런타임이 넣는 환경 변수 (AppImage 파일의 경로).
+const APPIMAGE_ENV: &str = "APPIMAGE";
+
+/// AppImage 판 판정 (모듈 설명 참조). `exe` 는 지금 실행 파일의 실제 경로.
+fn appimage_run(appimage_env: Option<&OsStr>, exe: Option<&Path>) -> bool {
+    if appimage_env.is_some_and(|v| !v.is_empty()) {
+        return true;
+    }
+    exe.and_then(appdir_of)
+        .is_some_and(|dir| is_file(&dir.join("AppRun")))
+}
+
+/// `<폴더>/usr/bin/<실행 파일>` 이면 `<폴더>` (AppDir 후보). `/usr/bin/routeworker`(.deb) 는 `/` 가 나온다.
+fn appdir_of(exe: &Path) -> Option<&Path> {
+    let bin = exe.parent()?;
+    let usr = bin.parent()?;
+    (bin.file_name()? == "bin" && usr.file_name()? == "usr").then_some(usr.parent()?)
+}
+
+/// AppImage 로 실행 중인지 (처음 한 번 보고 기억한다).
+pub fn is_appimage() -> bool {
+    static APPIMAGE: OnceLock<bool> = OnceLock::new();
+    *APPIMAGE.get_or_init(|| {
+        let env = std::env::var_os(APPIMAGE_ENV);
+        let exe = std::env::current_exe().ok();
+        appimage_run(env.as_deref(), exe.as_deref())
+    })
+}
+
 /// 쓸 수 있는 도우미. `None` 이면 보기 전용이다 (AppImage, 또는 도우미·pkexec 가 없음).
 pub fn launch() -> Option<Launch> {
+    if is_appimage() {
+        return None;
+    }
     if let Some(path) = test_override() {
         return Some(Launch::Direct(path));
     }
@@ -251,6 +295,12 @@ pub fn call(request: &Request) -> Result<(), HelperError> {
 }
 
 fn not_installed() -> HelperError {
+    if is_appimage() {
+        return HelperError::Launch(
+            "AppImage 판은 라우트를 바꾸지 않습니다 (보기 전용). 편집하려면 .deb 패키지를 설치하세요."
+                .to_owned(),
+        );
+    }
     HelperError::Launch(format!(
         "편집 도우미({HELPER_PATH})나 pkexec 가 없어 라우트를 바꿀 수 없습니다 (보기 전용)."
     ))
@@ -313,6 +363,38 @@ mod tests {
             ),
             "라우트 추가 실패: 인증이 취소되었습니다."
         );
+    }
+
+    /// AppImage 판정: 런타임의 `APPIMAGE` 변수, 또는 AppDir 모양(옆에 `AppRun`)이면 보기 전용.
+    #[test]
+    fn appimage_detection() {
+        let tmp = std::env::temp_dir().join(format!("rw-appimage-test-{}", std::process::id()));
+        let bin = tmp.join("usr/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("routeworker");
+        std::fs::write(&exe, b"").unwrap();
+
+        // 환경 변수: 값이 있으면 AppImage, 비어 있으면 무시.
+        assert!(appimage_run(
+            Some(OsStr::new("/home/u/RouteWorker.AppImage")),
+            None
+        ));
+        assert!(!appimage_run(Some(OsStr::new("")), None));
+        // .deb 설치 경로·개발 빌드는 AppImage 가 아니다.
+        assert!(!appimage_run(None, Some(Path::new("/usr/bin/routeworker"))));
+        assert!(!appimage_run(
+            None,
+            Some(Path::new("/src/target/debug/routeworker"))
+        ));
+        assert!(!appimage_run(None, None));
+        // AppDir 모양이라도 AppRun 이 없으면 아니다.
+        assert_eq!(appdir_of(&exe), Some(tmp.as_path()));
+        assert!(!appimage_run(None, Some(&exe)));
+        // 푼 AppImage(squashfs-root)를 직접 실행: 환경 변수 없이도 AppImage.
+        std::fs::write(tmp.join("AppRun"), b"#!/bin/sh\n").unwrap();
+        assert!(appimage_run(None, Some(&exe)));
+
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     /// 시험용 덮어쓰기는 root 가 아니면 읽지 않는다 (호스트의 일반 사용자 `cargo test` 에서 확인된다).
