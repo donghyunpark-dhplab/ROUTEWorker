@@ -53,3 +53,5 @@ cargo test               # 관리자 권한 불필요
 ## 라이선스
 
 [MIT](LICENSE) · Copyright (c) 2026 DHPLab Consulting · https://dhplab.com
+
+아이콘 글꼴은 Lucide(lucide-static 1.82.0)의 부분 집합이며 Lucide의 라이선스를 따릅니다. [assets/LICENSE-lucide.txt](assets/LICENSE-lucide.txt)를 참고하세요.

@@ -3,6 +3,7 @@
 
 mod app;
 mod elevate;
+mod icons;
 mod persist;
 mod route;
 mod selection;
