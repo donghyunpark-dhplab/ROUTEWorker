@@ -171,8 +171,10 @@ pub enum EditMode {
     RelaunchElevated,
     /// Linux(.deb): 편집할 때마다 도우미가 pkexec 인증을 받는다.
     Helper,
-    /// Linux(AppImage, 도우미 없음): 보기만 한다.
+    /// Linux(도우미나 pkexec 가 설치되어 있지 않음): 보기만 한다.
     ReadOnly,
+    /// Linux(AppImage 로 실행): 도우미가 설치되어 있어도 보기만 한다 (docs/LINUX.md 1·9절).
+    AppImage,
 }
 
 /// "명령으로 복사"의 명령 모양.

@@ -29,13 +29,25 @@ cargo test               # 단위 테스트 + 읽기 전용 스모크 테스트 
 | `src/app.rs` | egui UI 전체 (도구 모음, 테이블, 추가/편집·삭제 확인·정보 대화 상자, 상태 표시줄) |
 | `build.rs` | exe 아이콘 + 버전 정보 리소스 (`winresource`) |
 | `assets/` | 앱 아이콘(.ico/.png/.svg), 회사 로고 PNG — 원본은 DHPLab 브랜드 폴더에서 받음 |
-| `src/route.rs` | IP Helper API 래퍼 + 주소 파싱/검증 순수 함수 + 테스트 |
-| `src/persist.rs` | 영구 라우트 (레지스트리) |
+| `src/model.rs` | OS 공통 모델: 라우트·주소 타입, 주소 파싱/검증 순수 함수, `RouteKind` + 테스트 |
+| `src/platform/mod.rs` | OS 경계: `PlatformCaps`(화면이 OS 에 따라 바꿀 것), 라우트 읽기·쓰기·영구 라우트 함수 |
+| `src/platform/windows/` | `route.rs` IP Helper API 래퍼, `persist.rs` 영구 라우트(레지스트리), `elevate.rs` 관리자 권한 확인·UAC 재실행 |
+| `src/platform/linux/` | `netlink.rs` 라우트 덤프·변경, `routes.rs` 커널 덤프 → 공통 모델, `proto.rs` 도우미 명령 형식, `helper_client.rs` pkexec 도우미 호출·AppImage 판정, `nm.rs` NetworkManager D-Bus(zbus), `*container_tests.rs` 컨테이너 전용 시험 (docs/LINUX.md) |
+| `src/bin/routeworker-helper.rs` | Linux 편집 도우미 (pkexec 로 root 실행, main 테이블 unicast 추가·교체·삭제만) |
+| `src/app/container_tests.rs` | 화면 흐름 시험 (영구 추가·편집·삭제, 컨테이너 전용) |
 | `src/selection.rs` | 다중 선택 상태 (클릭 / Ctrl+클릭 / Shift+클릭 규칙) + 테스트 |
-| `src/elevate.rs` | 관리자 권한 확인, UAC 재실행 |
+| `tools/linux-test/` | Linux 시험용 Docker 환경 (라우트·NM·pkexec 시험은 이 안에서만, README 참고) |
 | `tools/capture.ps1` | 앱 창 캡처 + 합성 클릭 (UI 확인용, 아래 참고) |
 | `src/icons.rs`, `src/lucide.gen.rs` | UI 아이콘: lucide 아이콘 글꼴 등록과 그리기 도우미, 생성된 아이콘 표 |
 | `tools/gen-icon-font.mjs` | `assets/lucide-subset.ttf`(쓰는 글리프만)·`lucide.gen.rs`·`assets/LICENSE-lucide.txt` 생성 (Node, npm 의존 없음). `--check`, `--check --source <lucide-static 1.82.0 패키지>` |
+| `installer/build-linux.sh` | Linux 배포 파일: cargo-zigbuild(glibc 2.35)로 `routeworker`·`routeworker-helper` 릴리스 빌드, glibc 검사, cargo-about 고지, `cargo deb --no-build`, AppImage → `dist/` (`--deb` 면 .deb 만). docs/LINUX.md 9절 |
+| `Cargo.toml` `[package.metadata.deb]` | .deb 내용·의존성 (dlopen 하는 창·GL·fontconfig 라이브러리와 `pkexec \| policykit-1` 은 직접 적음, NM 은 Suggests 만) |
+| `about.toml`, `about.hbs` | cargo-about 설정(허용 라이선스)과 `THIRD_PARTY_LICENSES.html` 틀 |
+| `packaging/linux/com.dhplab.routeworker.policy` | polkit 정책 (`exec.path` = `helper_client.rs` 의 `HELPER_PATH`) |
+| `packaging/linux/com.dhplab.routeworker.desktop`, `….metainfo.xml` | 메뉴 항목·AppStream 정보. 파일 이름 = Wayland app_id(`src/main.rs` `APP_ID`), X11 WM_CLASS 도 같은 값 |
+| `packaging/linux/AppRun` | AppImage 진입점 (보기 전용 판: 도우미·정책 없음, 앱이 AppImage 실행을 알아보고 편집을 끈다) |
+
+- **Windows 릴리스 zip 에는 `routeworker-helper.exe` 를 넣지 않는다.** Linux 전용 도우미의 빈 껍데기라 Windows 빌드에도 생길 뿐이다.
 
 ## 설계 결정 (바꾸기 전에 이유 확인)
 

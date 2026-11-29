@@ -27,6 +27,23 @@ Windows 라우팅 테이블을 GUI로 조회하고 추가·편집·삭제하는 
 조회는 일반 권한으로 가능합니다. 라우트를 변경하려면 관리자 권한이 필요하며,
 앱의 "관리자 권한으로 다시 시작" 버튼으로 UAC를 거쳐 다시 실행할 수 있습니다.
 
+## Linux
+
+Linux 판은 같은 화면으로 커널 라우팅 테이블(netlink)을 다룹니다. 설계는 [docs/LINUX.md](docs/LINUX.md)에 있습니다.
+
+- 지원 범위: x86_64, glibc 2.35 이상 (Ubuntu 22.04+, Debian 12+).
+- 설치 (.deb): `sudo apt install ./routeworker_<버전>-1_amd64.deb`
+  - 앱(`/usr/bin/routeworker`), 편집 도우미(`/usr/lib/routeworker/routeworker-helper`), polkit 정책이 함께 설치됩니다.
+  - 조회는 일반 권한으로 하고, 라우트를 추가·편집·삭제할 때 pkexec 인증 창이 뜹니다
+    (관리자 인증, 한 번 인증하면 약 5분 유지).
+  - 지우기: `sudo apt remove routeworker`
+- NetworkManager가 있으면 "영구 라우트" 탭에서 연결 프로필에 저장된 라우트를 보고 추가·삭제합니다.
+  NetworkManager는 필수가 아니며(패키지는 Suggests로만 둡니다), 없으면 영구 기능을 숨깁니다.
+- AppImage(`RouteWorker-<버전>-x86_64.AppImage`)는 **보기 전용**입니다. 도우미가 들어 있지 않고,
+  .deb가 설치된 PC에서 실행해도 라우트를 바꾸지 않습니다. 편집하려면 .deb를 설치하세요.
+  FUSE가 없으면 `--appimage-extract-and-run`을 붙여 실행합니다.
+- 한글 화면에는 한글 글꼴이 필요합니다 (.deb는 `fonts-noto-cjk`를 권장 패키지로 설치합니다).
+
 ## 빌드
 
 Rust stable (MSVC 툴체인, edition 2024)이 필요합니다.
@@ -36,16 +53,28 @@ cargo build --release    # target\release\routeworker.exe
 cargo test               # 관리자 권한 불필요
 ```
 
+Linux 배포 파일(.deb, AppImage)은 Ubuntu/Debian x86_64 PC에서 만듭니다. 필요한 도구는 스크립트 머리말에 적혀 있습니다.
+
+```bash
+bash installer/build-linux.sh          # dist/routeworker_<버전>-1_amd64.deb + dist/RouteWorker-<버전>-x86_64.AppImage
+bash installer/build-linux.sh --deb    # .deb 만
+```
+
+cargo-zigbuild로 glibc 2.35 기준으로 링크하므로 빌드 PC의 배포판이 더 새것이어도 22.04에 설치됩니다.
+라우트를 바꾸는 Linux 시험은 Docker 컨테이너 안에서만 합니다 ([tools/linux-test/README.md](tools/linux-test/README.md)).
+
 ## 구조
 
 | 파일 | 역할 |
 | --- | --- |
 | `src/main.rs` | 진입점, 창 옵션 |
 | `src/app.rs` | egui UI |
-| `src/route.rs` | IP Helper API 래퍼, 주소 파싱/검증 |
-| `src/persist.rs` | 영구 라우트 (레지스트리) |
+| `src/model.rs` | 라우트·인터페이스 모델, 주소 파싱/검증 (OS 공통) |
 | `src/selection.rs` | 다중 선택 규칙 |
-| `src/elevate.rs` | 관리자 권한 확인, UAC 재실행 |
+| `src/platform/windows/` | Windows: IP Helper API(`route.rs`), 영구 라우트 레지스트리(`persist.rs`), 관리자 권한·UAC 재실행(`elevate.rs`) |
+| `src/platform/linux/` | Linux: netlink 읽기·쓰기, 편집 도우미 호출(pkexec), NetworkManager 영구 라우트 |
+| `src/bin/routeworker-helper.rs` | Linux 편집 도우미 (root 로 실행, 라우트 추가·교체·삭제만) |
+| `installer/build-linux.sh`, `packaging/linux/` | Linux .deb·AppImage 만들기, polkit 정책, 메뉴 항목 |
 | `tools/capture.ps1` | 앱 창 캡처 (UI 확인용 개발 도구) |
 
 설계 결정과 개발 메모는 [AGENTS.md](AGENTS.md)에 있습니다.

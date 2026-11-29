@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream 정보: 소프트웨어 센터에 표시. 파일 이름은 AppStream 규칙대로 <id>.metainfo.xml (appimagetool 검사).
+     id 는 .desktop 파일 이름·Wayland app_id(src/main.rs APP_ID)와 같다. 릴리스할 때 <releases> 에 새 판을 맨 위에 넣는다. -->
+<component type="desktop-application">
+  <id>com.dhplab.routeworker</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>RouteWorker</name>
+  <summary>View and edit the network routing table</summary>
+  <summary xml:lang="ko">네트워크 라우팅 테이블 보기·편집</summary>
+  <description>
+    <p>View the IPv4 and IPv6 routing table, and add, edit and delete routes. Persistent routes are stored in NetworkManager connection profiles.</p>
+    <p xml:lang="ko">IPv4·IPv6 라우팅 테이블을 보고 라우트를 추가·편집·삭제합니다. 영구 라우트는 NetworkManager 연결 프로필에 저장합니다.</p>
+    <p>Changing routes asks for administrator authentication (polkit). The AppImage edition is view-only.</p>
+    <p xml:lang="ko">라우트를 바꿀 때 관리자 인증(polkit)을 묻습니다. AppImage 판은 보기 전용입니다.</p>
+  </description>
+  <launchable type="desktop-id">com.dhplab.routeworker.desktop</launchable>
+  <url type="homepage">https://dhplab.com/routeworker/</url>
+  <developer id="com.dhplab">
+    <name>DHPLab Consulting</name>
+  </developer>
+  <categories>
+    <category>Network</category>
+    <category>System</category>
+  </categories>
+  <provides>
+    <binary>routeworker</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.2.1" date="2026-11-22"/>
+  </releases>
+</component>

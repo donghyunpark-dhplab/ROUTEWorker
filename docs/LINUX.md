@@ -192,6 +192,18 @@ Windows 판의 화면과 규칙은 그대로 두고, 라우팅을 다루는 부�
   - `licenses/`(LICENSE, LICENSE-lucide, 서드파티 고지)
 - .deb 의존성: Depends `libfontconfig1`, Recommends `fonts-noto-cjk`.
 - 렌더러: Linux 판은 glow(크기·호환). Windows 판의 렌더러는 바꾸지 않는다.
+- **구현된 모양(4단계)**:
+  - `installer/build-linux.sh`(인자 없으면 .deb + AppImage, `--deb` 면 .deb 만) → `dist/`. 두 바이너리 모두 glibc 2.35 이하 요구를 검사하고,
+    `HELPER_PATH` 와 정책의 `exec.path` 가 같은지, .deb 안의 도우미가 root 소유 0755 인지 확인한다.
+  - .deb: `/usr/bin/routeworker`, `/usr/lib/routeworker/routeworker-helper`, `/usr/share/polkit-1/actions/com.dhplab.routeworker.policy`,
+    `com.dhplab.routeworker.desktop`·`.metainfo.xml`, hicolor 아이콘(256 PNG, SVG), `/usr/share/doc/routeworker/`(copyright, LICENSE,
+    LICENSE-lucide.txt, THIRD_PARTY_LICENSES.html). postinst 는 없다(polkitd 가 actions 폴더를 스스로 다시 읽는다, 22.04·24.04 에서 확인).
+  - Depends: `$auto` + dlopen 하는 것(fontconfig, xkbcommon(-x11), X11·X11-xcb·Xcursor·Xi, wayland-client·cursor·egl, EGL, GL) + `pkexec | policykit-1`.
+    Recommends `fonts-noto-cjk`. **NetworkManager 는 Suggests 에만** 둔다(Recommends 는 apt 가 기본 설치하므로 systemd-networkd PC 에서 NM 이 네트워크를 가져갈 수 있다).
+  - X11 WM_CLASS 는 `"", "com.dhplab.routeworker"`(winit 이 app_id 를 class 로 넣음) → `.desktop` 의 `StartupWMClass=com.dhplab.routeworker`.
+  - AppImage 는 앱과 `libxkbcommon-x11`·`libxcb-xkb` 만 넣는다. 앱은 런타임의 `APPIMAGE` 변수(FUSE·`--appimage-extract-and-run`·
+    `APPIMAGE_EXTRACT_AND_RUN=1` 모두 설정됨) 또는 실행 파일이 AppDir 모양(`<폴더>/usr/bin/routeworker` + `<폴더>/AppRun`, 푼
+    `squashfs-root` 직접 실행)이면 `EditMode::AppImage` 로, .deb 의 도우미가 있어도 쓰지 않는다. 상태줄 "보기 전용(AppImage)".
 
 ## 10. 단계
 
