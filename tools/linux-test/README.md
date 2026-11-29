@@ -33,7 +33,22 @@ tools/linux-test/run.sh exec /src/tools/linux-test/start-services.sh
 | `t2c-isolation.sh` | 비관리 장치·다른 테이블의 외부 라우트는 영향받지 않는가 |
 | `t2d-dbus.sh`, `nm_dbus.py` | D-Bus `Update2(TO_DISK)` + `Reapply` 흐름 (LINUX.md 6절 그대로) |
 | `t3-polkit.sh` | polkit 정책 + pkexec (root, 일반 사용자 거부, 규칙으로 허용 흉내) |
+| `t4-step2.sh` | 2단계: 진짜 도우미와 `packaging/linux/` 정책을 설치하고 `cargo test --include-ignored` (netlink·도우미·pkexec 통합 시험 포함) |
 | `../fixtures/` | 샘플 `.policy`, 가짜 도우미, 시험용 polkit 규칙 |
+
+### 시험용 환경 변수 (일반 사용에서는 무시된다)
+
+| 변수 | 뜻 | 받는 조건 |
+| --- | --- | --- |
+| `ROUTEWORKER_CONTAINER_TESTS=1` | 라우트를 바꾸는 `#[ignore]` 시험(`src/platform/linux/container_tests.rs`, `tests/linux_helper.rs`)이 실제로 돈다 | 이 값 + `/.dockerenv` + 호스트 이름 `routeworker-test` + root. 하나라도 아니면 SKIP 으로 통과 |
+| `ROUTEWORKER_TEST_HELPER=<경로>` | 앱이 도우미를 pkexec 없이 그 경로로 직접 띄운다 | **디버그 빌드이면서 root** 일 때만. 릴리스 빌드와 일반 사용자 실행에서는 읽지 않는다 |
+
+`t4-step2.sh` 는 `ROUTEWORKER_TEST_HELPER` 에 실행마다 `/tmp/rw-helper-runs.log` 에 한 줄을 남기는 래퍼를 준다(배치 = 도우미 한 번을 센다).
+`t4-step2.sh` 뒤에는 `/usr/lib/routeworker/routeworker-helper` 가 진짜 도우미다(`t3-polkit.sh` 를 다시 돌리면 가짜로 바뀐다).
+
+앱 화면(2단계)은 일반 사용자로 띄운다: `su tester -c "DISPLAY=:99 XDG_RUNTIME_DIR=/tmp/rt-tester <routeworker>"`
+(바이너리는 tester 가 실행할 수 있는 곳에 복사, `XDG_RUNTIME_DIR` 은 tester 소유 0700 폴더).
+도우미가 설치되어 있으면 편집 모드, `/usr/lib/routeworker/routeworker-helper` 가 없으면 보기 전용이다.
 
 ## 안전 장치
 
