@@ -7,7 +7,10 @@ mod route;
 
 use std::net::IpAddr;
 
-use super::{CommandStyle, EditMode, PlatformCaps, RouteNotes};
+use super::{
+    CommandStyle, EditMode, PersistentAddCheck, PersistentEntry, PersistentGroup, PersistentMode,
+    PlatformCaps, RouteNotes,
+};
 use crate::model::{PersistentRoute, Route, RouteSpec, prefix_to_mask_v4};
 
 pub use elevate::{is_elevated, relaunch_as_admin as relaunch_elevated};
@@ -37,6 +40,9 @@ pub fn caps() -> PlatformCaps {
         command_style: CommandStyle::Windows,
         max_metric: 9999,
         route_filters: false,
+        persistent_mode: PersistentMode::Registry,
+        // v0.2.1 처럼 화면 스레드에서 바로 부른다 (이미 관리자 권한으로 실행 중이라 기다릴 인증이 없다).
+        background_writes: false,
     }
 }
 
@@ -71,7 +77,7 @@ pub fn route_command(_route: &Route, _name: &dyn Fn(u32) -> String) -> Option<St
     None
 }
 
-pub fn add_route_warning(_spec: &RouteSpec) -> Option<String> {
+pub fn add_route_warning(_state: &PersistentState, _spec: &RouteSpec) -> Option<String> {
     None
 }
 
@@ -95,4 +101,43 @@ pub fn persistent_add(spec: &RouteSpec) -> Result<(), String> {
 
 pub fn persistent_delete(entry: &PersistentRoute) -> Result<(), String> {
     persist::remove(&entry.value_name)
+}
+
+// ---------------------------------------------------------------------------
+// 프로필 방식 영구 라우트 (`PersistentMode::Profiles`): Windows 는 레지스트리 방식이라 쓰지 않는다.
+// 화면은 `PersistentMode::Registry` 에서 이 함수들을 부르지 않는다.
+// ---------------------------------------------------------------------------
+
+/// Windows 는 들고 있을 상태가 없다 (Linux 와 같은 모양으로 `Default` 로 만든다).
+#[derive(Clone, Debug, Default)]
+pub struct PersistentState {
+    _empty: (),
+}
+
+fn profiles_unsupported() -> String {
+    "Windows 판은 레지스트리 영구 라우트만 씁니다.".to_owned()
+}
+
+pub fn load_persistent_state() -> Result<PersistentState, String> {
+    Ok(PersistentState::default())
+}
+
+pub fn persistent_groups(_state: &PersistentState) -> Vec<PersistentGroup> {
+    Vec::new()
+}
+
+pub fn persistent_add_check(_state: &PersistentState, _spec: &RouteSpec) -> PersistentAddCheck {
+    PersistentAddCheck::default()
+}
+
+pub fn entry_matches(_entry: &PersistentEntry, _route: &Route) -> bool {
+    false
+}
+
+pub fn persistent_remove(_entries: &[PersistentEntry]) -> Result<(), String> {
+    Err(profiles_unsupported())
+}
+
+pub fn persistent_replace(_old: &PersistentEntry, _spec: &RouteSpec) -> Result<(), String> {
+    Err(profiles_unsupported())
 }

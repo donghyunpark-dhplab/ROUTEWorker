@@ -28,6 +28,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # geteuid (시험용 도우미 경로 덮어쓰기는 root 일 때만 받는다).
 libc = "0.2"
+# NetworkManager D-Bus(docs/LINUX.md 6절). 기본 기능(async-io + blocking-api) 그대로: tokio 없이 동기 API 를 쓴다.
+zbus = "5.19.0"
 
 [build-dependencies]
 winresource = "0.1.34"

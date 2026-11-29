@@ -22,6 +22,9 @@ compile_error!("RouteWorker 는 Windows 와 Linux 만 지원합니다.");
 
 /// [`crate::model::RouteKey`] 의 OS 별 부분. Windows: 비어 있음, Linux: 메트릭과 테이블.
 pub use imp::KeyPart;
+/// 영구 라우트 저장소를 한 번 읽은 상태 (Linux: NM 스냅숏, Windows: 비어 있음). 화면이 들고 있다가
+/// 묶음 목록·폼 안내에 쓴다. [`load_persistent_state`] 는 오래 걸릴 수 있어 화면이 작업 스레드에서 부른다.
+pub use imp::PersistentState;
 /// OS 별 원본 라우트 (수정/삭제 때 백엔드가 그대로 쓴다). Windows: `MIB_IPFORWARD_ROW2`.
 pub use imp::RawRoute;
 
@@ -40,6 +43,94 @@ pub struct PlatformCaps {
     pub max_metric: u32,
     /// 라우팅 테이블(main/모든 테이블)·`fe80::/64` 필터를 보이는지 (Linux).
     pub route_filters: bool,
+    /// 영구 라우트를 어디에 어떻게 저장하는지. 화면의 영구 탭·폼·확인 창 문구와 순서가 이 값을 따른다.
+    pub persistent_mode: PersistentMode,
+    /// 라우트를 바꾸는 호출을 작업 스레드에서 부를지 (Linux: pkexec·polkit 인증을 기다리는 동안 화면이 굳지 않게).
+    /// Windows 는 지금처럼 화면 스레드에서 바로 부른다.
+    pub background_writes: bool,
+}
+
+/// 영구 라우트 저장 방식 (docs/LINUX.md 6절).
+// OS 마다 하나만 만든다.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PersistentMode {
+    /// Windows: 레지스트리(`route -p` 저장소). 활성 라우트와 따로 저장하고 IPv4 + 게이트웨이만 담는다.
+    /// 항목을 지워도 활성 라우트는 남는다. 목록은 [`persistent_list`].
+    Registry,
+    /// Linux: NetworkManager 연결 프로필의 `route-data`. IPv4·IPv6·on-link 를 담는다.
+    /// 저장하면 NM 이 그 장치에 다시 적용(Reapply)해 활성 라우트를 설치하고, 지우면 활성 라우트도 지운다.
+    /// 목록은 프로필별 묶음 [`persistent_groups`].
+    Profiles,
+}
+
+/// 영구 라우트 저장 단위 하나 (Linux: NM 연결 프로필). [`PersistentMode::Profiles`] 에서만 쓴다.
+#[derive(Clone, Debug, Default)]
+pub struct PersistentGroup {
+    /// 프로필 이름.
+    pub name: String,
+    /// "저장 위치" 문구 (예: `/etc/netplan/90-NM-<uuid>.yaml (netplan)`).
+    pub storage: String,
+    /// 이 프로필이 지금 활성인 장치 이름.
+    pub devices: Vec<String>,
+    /// 묶음 머리에 보일 주의 (메모리 전용 등).
+    pub note: Option<String>,
+    /// 이 묶음을 바꿀 수 없는 이유 (외부 연결 등). 있으면 삭제 버튼을 끈다.
+    pub locked: Option<String>,
+    pub entries: Vec<PersistentEntry>,
+}
+
+/// 영구 라우트 항목 하나 (Linux: `ipv4.route-data` / `ipv6.route-data` 의 한 항목).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersistentEntry {
+    pub dest: IpAddr,
+    pub prefix_len: u8,
+    /// `None` 이면 on-link.
+    pub gateway: Option<IpAddr>,
+    /// `None` 이면 연결의 기본 메트릭.
+    pub metric: Option<u32>,
+    /// `None` 이면 연결의 기본 테이블(보통 main).
+    pub table: Option<u32>,
+    /// 그 밖의 속성 `(이름, 값)` (보기 전용).
+    pub attrs: Vec<(String, String)>,
+    /// 묶음(프로필) 이름.
+    pub group: String,
+    /// 묶음의 식별자 (Linux: 프로필 uuid). 같은 묶음의 항목은 한 번에 지운다.
+    pub group_id: String,
+    /// 백엔드가 지울 때 쓰는 식별자 (Linux: `nm|<uuid>|<항목>`).
+    pub id: String,
+    /// 이 항목이 지금 적용되는 장치 번호 (프로필이 활성인 장치).
+    pub if_indexes: Vec<u32>,
+}
+
+impl PersistentEntry {
+    /// `10.0.0.0/8` 형식.
+    pub fn dest_text(&self) -> String {
+        format!("{}/{}", self.dest, self.prefix_len)
+    }
+
+    /// 확인 창 등에 쓰는 한 줄 요약.
+    pub fn summary(&self) -> String {
+        format!(
+            "{}  →  {}  ·  메트릭 {}",
+            self.dest_text(),
+            self.gateway
+                .map_or_else(|| "On-link".to_owned(), |g| g.to_string()),
+            self.metric
+                .map_or_else(|| "기본값".to_owned(), |m| m.to_string())
+        )
+    }
+}
+
+/// 영구 저장 전에 폼에 보일 것 ([`persistent_add_check`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PersistentAddCheck {
+    /// 저장할 수 없는 이유. 있으면 폼의 적용 버튼을 끈다.
+    pub blocked: Option<String>,
+    /// 어디에 저장되는지 (안내).
+    pub target: Option<String>,
+    /// 주의 (메모리 전용 프로필에 새 파일이 생김, Reapply 가 다른 라우트를 지움 등).
+    pub warnings: Vec<String>,
 }
 
 /// 화면이 행마다 OS 에 따라 덧붙이거나 막을 것. Windows 는 모두 비어 있다(`Default`).
@@ -164,9 +255,9 @@ pub fn route_command(route: &Route, name: &dyn Fn(u32) -> String) -> Option<Stri
     imp::route_command(route, name)
 }
 
-/// "지금만" 추가할 때 폼에 보일 경고 (Linux 3단계: NetworkManager 가 관리하는 장치).
-pub fn add_route_warning(spec: &RouteSpec) -> Option<String> {
-    imp::add_route_warning(spec)
+/// "지금만" 추가·편집할 때 폼에 보일 경고 (Linux: NetworkManager 가 관리하는 장치, `state` 로 판단).
+pub fn add_route_warning(state: &PersistentState, spec: &RouteSpec) -> Option<String> {
+    imp::add_route_warning(state, spec)
 }
 
 // ---------------------------------------------------------------------------
@@ -178,13 +269,51 @@ pub fn persistent_list() -> Result<Vec<PersistentRoute>, String> {
 }
 
 /// 영구 라우트를 저장한다. 같은 대상/마스크/게이트웨이 항목이 있으면 교체한다.
+/// Windows: 레지스트리에만 쓴다 (활성 라우트는 화면이 먼저 넣는다).
+/// Linux: 장치의 활성 NM 프로필에 저장하고 Reapply 한다. 활성 라우트는 NM 이 설치한다.
 pub fn persistent_add(spec: &RouteSpec) -> Result<(), String> {
     imp::persistent_add(spec)
 }
 
-/// 영구 라우트 항목을 지운다 (활성 테이블은 건드리지 않음).
+/// 영구 라우트 항목을 지운다. Windows: 활성 테이블은 건드리지 않음.
+/// Linux: 레지스트리 모양의 항목(시험용)을 NM 프로필에서 지우고 Reapply 한다 (활성 라우트도 지워진다).
 pub fn persistent_delete(entry: &PersistentRoute) -> Result<(), String> {
     imp::persistent_delete(entry)
+}
+
+// ---------------------------------------------------------------------------
+// 영구 라우트: 프로필 방식 (`PersistentMode::Profiles`, Linux NetworkManager).
+// Windows 에는 빈 구현만 있고 화면이 부르지 않는다.
+// ---------------------------------------------------------------------------
+
+/// 영구 라우트 저장소를 읽는다 (Linux: NM D-Bus 를 여러 번 부른다. 작업 스레드에서 부를 것).
+pub fn load_persistent_state() -> Result<PersistentState, String> {
+    imp::load_persistent_state()
+}
+
+/// 저장 단위(프로필)별 영구 라우트.
+pub fn persistent_groups(state: &PersistentState) -> Vec<PersistentGroup> {
+    imp::persistent_groups(state)
+}
+
+/// `spec` 을 영구로 저장할 수 있는지와, 폼에 알릴 것.
+pub fn persistent_add_check(state: &PersistentState, spec: &RouteSpec) -> PersistentAddCheck {
+    imp::persistent_add_check(state, spec)
+}
+
+/// 이 활성 라우트가 영구 항목 `entry` 로 설치된 것인지 (대상·다음 홉·장치·메트릭·테이블).
+pub fn entry_matches(entry: &PersistentEntry, route: &Route) -> bool {
+    imp::entry_matches(entry, route)
+}
+
+/// 영구 항목들을 지운다. 묶음마다 한 번 저장하고 다시 적용한다 (Linux: 활성 라우트도 지워진다).
+pub fn persistent_remove(entries: &[PersistentEntry]) -> Result<(), String> {
+    imp::persistent_remove(entries)
+}
+
+/// 영구 항목 `old` 를 `spec` 으로 바꾼다 (같은 프로필이면 한 번에, 장치가 바뀌면 새 프로필에 넣은 뒤 옛 항목을 지운다).
+pub fn persistent_replace(old: &PersistentEntry, spec: &RouteSpec) -> Result<(), String> {
+    imp::persistent_replace(old, spec)
 }
 
 // ---------------------------------------------------------------------------
