@@ -19,9 +19,7 @@ pub struct RouteKey {
     pub platform: platform::KeyPart,
 }
 
-/// 라우트가 어디서 왔는지. 백엔드가 OS 의 값(Windows: 프로토콜·origin)을 여기로 바꾼다.
-// 1단계의 Linux 빈 백엔드는 라우트를 만들지 않는다. 2단계(netlink)에서 이 허용을 뺀다.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+/// 라우트가 어디서 왔는지. 백엔드가 OS 의 값(Windows: 프로토콜·origin, Linux: `rtm_protocol`)을 여기로 바꾼다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RouteKind {
     /// 라우터 광고 (IPv6 RA).
@@ -31,6 +29,10 @@ pub enum RouteKind {
     System,
     /// 사용자가 수동으로 추가한 정적 라우트.
     Static,
+    /// Linux `proto boot`: `ip route add` 의 기본값. 사람이 손으로 넣은 라우트다.
+    // Windows 백엔드는 만들지 않는다.
+    #[cfg_attr(windows, allow(dead_code))]
+    Manual,
     /// ICMP 리디렉트.
     Icmp,
     /// 그 밖의 값. OS 의 원래 프로토콜 번호를 함께 보인다.
@@ -44,6 +46,7 @@ impl RouteKind {
             RouteKind::Dhcp => "DHCP".to_owned(),
             RouteKind::System => "시스템".to_owned(),
             RouteKind::Static => "정적".to_owned(),
+            RouteKind::Manual => "수동".to_owned(),
             RouteKind::Icmp => "ICMP".to_owned(),
             RouteKind::Other(p) => format!("기타({p})"),
         }
@@ -88,9 +91,10 @@ impl Route {
         self.prefix_len == 0
     }
 
-    /// 사용자가 수동으로 추가한 정적 라우트인지 (`kind_text`의 "정적"과 같은 조건).
+    /// 사용자가 수동으로 추가한 정적 라우트인지 (`kind_text`의 "정적"·"수동"과 같은 조건).
+    /// "수동"(Linux `proto boot`)은 Windows 에서 만들어지지 않으므로 Windows 의 판정은 그대로다.
     pub fn is_static(&self) -> bool {
-        self.kind == RouteKind::Static
+        matches!(self.kind, RouteKind::Static | RouteKind::Manual)
     }
 
     /// `10.0.0.0/8` 형식.
@@ -416,5 +420,7 @@ mod tests {
         assert_eq!(RouteKind::Static.text(), "정적");
         assert_eq!(RouteKind::Icmp.text(), "ICMP");
         assert_eq!(RouteKind::Other(13).text(), "기타(13)");
+        // Linux 전용 (proto boot).
+        assert_eq!(RouteKind::Manual.text(), "수동");
     }
 }

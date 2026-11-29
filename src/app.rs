@@ -1,6 +1,6 @@
 //! egui 기반 UI.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -8,7 +8,7 @@ use egui_extras::{Column, TableBuilder};
 
 use crate::icons::{self, Icon};
 use crate::model::{self, Interface, PersistentRoute, Route, RouteKey, RouteSpec};
-use crate::platform::{self, CommandStyle, EditMode, PlatformCaps};
+use crate::platform::{self, CommandStyle, EditMode, PlatformCaps, RouteNotes};
 use crate::selection::Selection;
 
 pub const APP_TITLE: &str = "RouteWorker";
@@ -154,6 +154,8 @@ pub struct App {
     caps: PlatformCaps,
     elevated: bool,
     routes: Vec<Route>,
+    /// `routes` 와 같은 순서의 OS 별 행 정보 (Windows: 모두 비어 있음).
+    notes: Vec<RouteNotes>,
     interfaces: Vec<Interface>,
     persistent: Vec<PersistentRoute>,
     last_refresh: Instant,
@@ -164,6 +166,10 @@ pub struct App {
     search: String,
     /// 연결이 끊긴 인터페이스의 라우트도 보여 줄지 (`route print`는 숨긴다).
     show_disconnected: bool,
+    /// main 이 아닌 테이블의 라우트도 보여 줄지 (`caps.route_filters`, Linux).
+    all_tables: bool,
+    /// IPv6 `fe80::/64` 라우트를 숨길지 (`caps.route_filters`, Linux).
+    hide_link_local: bool,
     sort: SortColumn,
     sort_ascending: bool,
     selected: Selection<RouteKey>,
@@ -175,6 +181,11 @@ pub struct App {
     about_textures: Option<(egui::TextureHandle, egui::TextureHandle)>,
     /// (성공 여부, 메시지)
     status: Option<(bool, String)>,
+}
+
+/// IPv6 링크 로컬 연결 라우트 `fe80::/64` (Linux 기본 숨김).
+fn is_fe80_64(r: &Route) -> bool {
+    r.prefix_len == 64 && r.dest == IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0))
 }
 
 /// 내장 PNG를 egui 텍스처로 올린다.
@@ -194,6 +205,7 @@ impl App {
             caps: platform::caps(),
             elevated: platform::is_elevated(),
             routes: Vec::new(),
+            notes: Vec::new(),
             interfaces: Vec::new(),
             persistent: Vec::new(),
             last_refresh: Instant::now(),
@@ -202,6 +214,8 @@ impl App {
             family: FamilyFilter::V4,
             search: String::new(),
             show_disconnected: false,
+            all_tables: false,
+            hide_link_local: true,
             sort: SortColumn::Dest,
             sort_ascending: true,
             selected: Selection::default(),
@@ -227,6 +241,11 @@ impl App {
             Ok(v) => self.routes = v,
             Err(e) => errors.push(e),
         }
+        self.notes = self
+            .routes
+            .iter()
+            .map(|r| platform::route_notes(r, &self.routes))
+            .collect();
         match platform::persistent_list() {
             Ok(v) => self.persistent = v,
             Err(e) => errors.push(e),
@@ -242,6 +261,28 @@ impl App {
 
     fn is_connected(&self, index: u32) -> bool {
         self.interface(index).is_none_or(|i| i.connected)
+    }
+
+    /// `routes[i]` 의 링크가 살아 있는지. Linux 는 라우트의 linkdown 플래그, Windows 는 인터페이스 연결 상태.
+    fn route_connected(&self, i: usize) -> bool {
+        match self.notes[i].link_down {
+            Some(down) => !down,
+            None => self.is_connected(self.routes[i].if_index),
+        }
+    }
+
+    /// 편집할 수 없는 이유 (Windows: 언제나 `None`).
+    fn edit_block(&self, r: &Route) -> Option<String> {
+        platform::route_notes(r, &self.routes).no_edit
+    }
+
+    /// 이 라우트들 가운데 지울 수 없는 것이 있으면 그 이유 (Windows: 언제나 `None`).
+    fn delete_block(&self, routes: &[Route]) -> Option<String> {
+        routes.iter().find_map(|r| {
+            platform::route_notes(r, &self.routes)
+                .no_delete
+                .map(|e| format!("{}: {e}", r.dest_text()))
+        })
     }
 
     fn interface_name(&self, index: u32) -> String {
@@ -313,7 +354,9 @@ impl App {
 
     fn confirm_delete_selected(&mut self) {
         let routes = self.selected_routes();
-        if !routes.is_empty() {
+        if let Some(reason) = self.delete_block(&routes) {
+            self.status = Some((false, reason));
+        } else if !routes.is_empty() {
             self.confirm = Some(Confirm::DeleteRoutes(routes));
         }
     }
@@ -321,6 +364,26 @@ impl App {
     fn open_edit(&mut self, r: &Route) {
         let persistent = self.persistent_entry(r).is_some();
         self.form = Some(RouteForm::from_route(r, persistent));
+    }
+
+    /// 다중 경로 nexthop 목록 (툴팁).
+    fn hops_text(&self, hops: &[platform::RouteHop]) -> String {
+        hops.iter()
+            .map(|h| {
+                let via = h
+                    .gateway
+                    .map_or_else(|| "On-link".to_owned(), |g| format!("via {g}"));
+                let mut line = format!("{via} · {}", self.interface_name(h.if_index));
+                if h.weight > 1 {
+                    line.push_str(&format!(" · 가중치 {}", h.weight));
+                }
+                if h.down {
+                    line.push_str(" · 링크 내려감");
+                }
+                line
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// 확인 대화 상자에 쓰는 한 줄 요약.
@@ -339,18 +402,9 @@ impl App {
 
     /// 사용자가 같은 일을 명령줄로 할 때 쓸 수 있는 명령.
     fn command_text(&self, r: &Route) -> String {
-        if self.caps.command_style == CommandStyle::IpRoute {
-            let via = if r.is_on_link() {
-                String::new()
-            } else {
-                format!(" via {}", r.next_hop)
-            };
-            return format!(
-                "ip route add {}{via} dev {} metric {} proto static",
-                r.dest_text(),
-                self.interface_name(r.if_index),
-                r.metric
-            );
+        // Linux: `ip route add ...` (다중 경로·blackhole·테이블 포함). Windows 는 아래 문구.
+        if let Some(command) = platform::route_command(r, &|i| self.interface_name(i)) {
+            return command;
         }
         match (r.dest, r.next_hop) {
             (IpAddr::V4(dest), IpAddr::V4(gw)) => format!(
@@ -383,17 +437,9 @@ impl App {
                 format!("라우트 {}/{} 추가됨", spec.dest, spec.prefix_len)
             }
             Some(old) => {
-                if old.key() == spec.key() {
-                    if old.metric != spec.metric {
-                        platform::set_metric(old, spec.metric)?;
-                    }
-                } else {
-                    // 새 라우트를 먼저 만들고 성공했을 때만 기존 것을 지운다.
-                    platform::add_route(&spec)?;
-                    platform::delete_route(old).map_err(|e| {
-                        format!("새 라우트는 추가했지만 기존 라우트를 지우지 못했습니다: {e}")
-                    })?;
-                }
+                // Windows: 키가 같으면 메트릭만, 다르면 "추가 → 기존 삭제" (v0.2.1 그대로).
+                // Linux: 교체 / 추가 → 정확히 삭제 / 막음 (docs/LINUX.md 4절).
+                platform::edit_route(old, &spec)?;
                 if let Some(entry) = self.persistent_entry(old).cloned() {
                     platform::persistent_delete(&entry)
                         .map_err(|e| format!("활성 라우트는 변경했지만 {e}"))?;
@@ -493,15 +539,19 @@ impl App {
                 self.form = Some(RouteForm::new());
             }
             let selected = self.selected_routes();
+            let edit_block = match selected.as_slice() {
+                [r] => self.edit_block(r),
+                _ => None,
+            };
             if ui
                 .add_enabled(
-                    self.elevated && selected.len() == 1,
+                    self.elevated && selected.len() == 1 && edit_block.is_none(),
                     egui::Button::new((icons::rich(Icon::Pencil), "편집")),
                 )
-                .on_disabled_hover_text(if self.elevated {
-                    "라우트를 하나만 선택하세요"
-                } else {
-                    hint
+                .on_disabled_hover_text(match (self.elevated, &edit_block) {
+                    (false, _) => hint.to_owned(),
+                    (true, Some(reason)) => reason.clone(),
+                    (true, None) => "라우트를 하나만 선택하세요".to_owned(),
                 })
                 .clicked()
                 && let Some(r) = selected.first()
@@ -513,16 +563,17 @@ impl App {
             } else {
                 "삭제".to_owned()
             };
+            let delete_block = self.delete_block(&selected);
             if ui
                 .add_enabled(
-                    self.elevated && !selected.is_empty(),
+                    self.elevated && !selected.is_empty() && delete_block.is_none(),
                     egui::Button::new((icons::rich(Icon::Trash), delete_label)),
                 )
                 .on_hover_text("Delete")
-                .on_disabled_hover_text(if self.elevated {
-                    "라우트를 선택하세요 (Ctrl/Shift+클릭으로 여러 개)"
-                } else {
-                    hint
+                .on_disabled_hover_text(match (self.elevated, &delete_block) {
+                    (false, _) => hint.to_owned(),
+                    (true, Some(reason)) => reason.clone(),
+                    (true, None) => "라우트를 선택하세요 (Ctrl/Shift+클릭으로 여러 개)".to_owned(),
                 })
                 .clicked()
             {
@@ -574,6 +625,16 @@ impl App {
                             "케이블이 빠지는 등 링크가 내려간(linkdown) 인터페이스의 라우트는 기본으로 숨깁니다"
                         }
                     });
+                if self.caps.route_filters {
+                    ui.separator();
+                    ui.selectable_value(&mut self.all_tables, false, "main 테이블")
+                        .on_hover_text("main 라우팅 테이블만 봅니다 (ip route 와 같음)");
+                    ui.selectable_value(&mut self.all_tables, true, "모든 테이블")
+                        .on_hover_text("local·default 등 다른 테이블의 라우트도 봅니다 (보기 전용)");
+                    ui.separator();
+                    ui.checkbox(&mut self.hide_link_local, "fe80::/64 숨김")
+                        .on_hover_text("커널이 인터페이스마다 만드는 IPv6 링크 로컬 라우트를 숨깁니다");
+                }
             });
             ui.add_space(4.0);
         }
@@ -639,7 +700,9 @@ impl App {
                     FamilyFilter::V6 => !r.is_ipv4(),
                 };
                 family_ok
-                    && (self.show_disconnected || self.is_connected(r.if_index))
+                    && (self.show_disconnected || self.route_connected(i))
+                    && (self.all_tables || self.notes[i].other_table.is_none())
+                    && !(self.caps.route_filters && self.hide_link_local && is_fe80_64(r))
                     && (needle.is_empty()
                         || r.dest_text().contains(&needle)
                         || r.next_hop.to_string().contains(&needle)
@@ -749,9 +812,11 @@ impl App {
             })
             .body(|body| {
                 body.rows(ROW_HEIGHT, visible.len(), |mut row| {
-                    let r = &self.routes[visible[row.index()]];
+                    let index = visible[row.index()];
+                    let r = &self.routes[index];
+                    let notes = &self.notes[index];
                     let key = &keys[row.index()];
-                    let connected = self.is_connected(r.if_index);
+                    let connected = self.route_connected(index);
                     row.set_selected(self.selected.contains(key));
 
                     // 연결이 끊긴 인터페이스의 라우트는 행 전체를 흐리게 표시한다.
@@ -773,7 +838,16 @@ impl App {
                         ui.label(text(r.mask_text(), true));
                     });
                     row.col(|ui| {
-                        if r.is_on_link() {
+                        if !notes.hops.is_empty() {
+                            // 다중 경로 (Linux): nexthop 은 툴팁으로.
+                            ui.label(text(format!("다중 경로 ({})", notes.hops.len()), false))
+                                .on_hover_text(self.hops_text(&notes.hops));
+                        } else if let (Some(id), true) = (notes.nhid, r.is_on_link()) {
+                            ui.label(text(format!("nhid {id}"), true));
+                        } else if notes.type_text.is_some() && r.is_on_link() {
+                            // blackhole 등 (Linux): 게이트웨이가 없다.
+                            ui.weak("—");
+                        } else if r.is_on_link() {
                             // 게이트웨이를 거치지 않는 라우트. 링크 연결 상태와는 무관하다.
                             ui.weak("On-link").on_hover_text(
                                 "게이트웨이 없이 인터페이스에서 직접 도달하는 대상입니다",
@@ -783,7 +857,20 @@ impl App {
                         }
                     });
                     row.col(|ui| {
-                        let name = self.interface_name(r.if_index);
+                        let name = if !notes.hops.is_empty() {
+                            let mut names: Vec<String> = notes
+                                .hops
+                                .iter()
+                                .map(|h| self.interface_name(h.if_index))
+                                .collect();
+                            names.dedup();
+                            names.join(", ")
+                        } else if r.if_index == 0 && self.caps.route_filters {
+                            // 장치가 없는 라우트 (Linux blackhole 등).
+                            "—".to_owned()
+                        } else {
+                            self.interface_name(r.if_index)
+                        };
                         if connected {
                             ui.label(name);
                         } else {
@@ -803,7 +890,14 @@ impl App {
                         }
                     });
                     row.col(|ui| {
-                        ui.label(text(r.kind_text(), false));
+                        let mut kind = r.kind_text();
+                        if let Some(t) = &notes.type_text {
+                            kind = format!("{kind} · {t}");
+                        }
+                        if let Some(t) = &notes.other_table {
+                            kind = format!("{kind} · 테이블 {t}");
+                        }
+                        ui.label(text(kind, false));
                     });
                     if show_persistent {
                         row.col(|ui| {
@@ -824,7 +918,11 @@ impl App {
                     if response.secondary_clicked() {
                         action = Some(RowAction::ContextClick(key.clone()));
                     }
-                    if response.double_clicked() && elevated && !modifiers.any() {
+                    if response.double_clicked()
+                        && elevated
+                        && !modifiers.any()
+                        && notes.no_edit.is_none()
+                    {
                         action = Some(RowAction::Edit(r.clone()));
                     }
                     response.context_menu(|ui| {
@@ -834,13 +932,21 @@ impl App {
                         } else {
                             1
                         };
-                        if ui
-                            .add_enabled(
-                                elevated && count == 1,
-                                egui::Button::new((icons::rich(Icon::Pencil), "편집")),
-                            )
-                            .clicked()
-                        {
+                        // 메뉴의 대상: 선택된 행이면 선택 전체, 아니면 이 행 하나.
+                        let delete_block = if self.selected.contains(key) {
+                            self.delete_block(&self.selected_routes())
+                        } else {
+                            self.delete_block(std::slice::from_ref(r))
+                        };
+                        let mut edit = ui.add_enabled(
+                            elevated && count == 1 && notes.no_edit.is_none(),
+                            egui::Button::new((icons::rich(Icon::Pencil), "편집")),
+                        );
+                        // 막힌 이유는 Linux 에만 있다 (Windows 는 툴팁 없음, 그대로).
+                        if let Some(reason) = &notes.no_edit {
+                            edit = edit.on_disabled_hover_text(reason);
+                        }
+                        if edit.clicked() {
                             action = Some(RowAction::Edit(r.clone()));
                             ui.close();
                         }
@@ -849,13 +955,14 @@ impl App {
                         } else {
                             "삭제".to_owned()
                         };
-                        if ui
-                            .add_enabled(
-                                elevated,
-                                egui::Button::new((icons::rich(Icon::Trash), delete_label)),
-                            )
-                            .clicked()
-                        {
+                        let mut delete = ui.add_enabled(
+                            elevated && delete_block.is_none(),
+                            egui::Button::new((icons::rich(Icon::Trash), delete_label)),
+                        );
+                        if let Some(reason) = delete_block {
+                            delete = delete.on_disabled_hover_text(reason);
+                        }
+                        if delete.clicked() {
                             action = Some(RowAction::DeleteSelected);
                             ui.close();
                         }
@@ -1061,7 +1168,9 @@ impl App {
 
                     ui.label("메트릭");
                     ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut form.metric).range(0..=9999));
+                        ui.add(
+                            egui::DragValue::new(&mut form.metric).range(0..=self.caps.max_metric),
+                        );
                         if self.caps.interface_metric {
                             ui.weak("실제 값 = 이 값 + 인터페이스 메트릭");
                         }
@@ -1090,6 +1199,14 @@ impl App {
                             .map_or_else(|| "on-link".to_owned(), |g| g.to_string()),
                         self.interface_name(spec.if_index),
                     ));
+                    if !self.caps.interface_metric && spec.dest.is_ipv6() && spec.metric == 0 {
+                        ui.weak("IPv6 메트릭 0 은 커널이 1024 로 저장합니다.");
+                    }
+                    if form.editing.is_none()
+                        && let Some(warning) = platform::add_route_warning(&spec)
+                    {
+                        icons::label(ui, Icon::TriangleAlert, COLOR_WARN, warning);
+                    }
                 }
                 Err(e) if !form.dest.trim().is_empty() => {
                     ui.colored_label(COLOR_WARN, e);
@@ -1217,7 +1334,8 @@ impl App {
 
         if yes {
             let result = match &confirm {
-                Confirm::DeleteRoutes(routes) => self.delete_routes(routes),
+                // Linux: 도우미를 한 번 띄워 차례로 지운다 (인증 한 번). Windows: 그대로.
+                Confirm::DeleteRoutes(routes) => platform::batch(|| self.delete_routes(routes)),
                 Confirm::DeletePersistent(p) => platform::persistent_delete(p)
                     .map(|()| format!("영구 라우트 {} 삭제됨", p.dest)),
             };

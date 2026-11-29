@@ -19,6 +19,15 @@ eframe = { version = "0.37.0", default-features = false, features = ["accesskit"
 # eframe 기본값의 `winit/default` 중 Linux 에 필요한 둘: libwayland 를 실행 중에 불러오고(빌드에 -dev 패키지 불필요),
 # 창 장식을 그리지 않는 Wayland 컴포지터(GNOME)에서 제목 줄을 직접 그린다.
 winit = { version = "0.30.13", default-features = false, features = ["wayland-dlopen", "wayland-csd-adwaita"] }
+# 라우트 읽기·쓰기: rtnetlink 동기 소켓(tokio 없음, docs/LINUX.md 4절). 0.x 라 정확히 고정하고 1.0 정식이 나오면 옮긴다.
+netlink-packet-core = "=0.9.0"
+netlink-packet-route = "=0.34.0"
+netlink-sys = "0.9"
+# 도우미(routeworker-helper)와 주고받는 한 줄 JSON(docs/LINUX.md 5절).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# geteuid (시험용 도우미 경로 덮어쓰기는 root 일 때만 받는다).
+libc = "0.2"
 
 [build-dependencies]
 winresource = "0.1.34"
