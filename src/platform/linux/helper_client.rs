@@ -1,0 +1,347 @@
+//! 도우미 실행과 대화 (docs/LINUX.md 5절): `pkexec /usr/lib/routeworker/routeworker-helper` 를 자식으로 띄우고
+//! 표준 입출력으로 한 줄 JSON 을 주고받는다.
+//!
+//! 여러 명령(다중 삭제, 편집의 "추가 → 삭제")은 [`batch`] 안에서 부르면 도우미 한 번 실행에 차례로 보낸다.
+//! 그러면 polkit 인증도 한 번이다. 배치 밖의 명령은 명령마다 도우미를 띄운다.
+//!
+//! # 시험용 덮어쓰기 (일반 사용에서는 무시된다)
+//!
+//! - `ROUTEWORKER_TEST_HELPER=<도우미 경로>`: pkexec 없이 그 파일을 직접 실행한다.
+//!   **디버그 빌드이면서 root 로 실행할 때만** 받는다 (컨테이너 시험용, `tools/linux-test/README.md`).
+//!   릴리스 빌드와 일반 사용자 실행에서는 읽지도 않는다. 그 밖의 환경 변수는 보지 않는다.
+
+use std::cell::RefCell;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use super::proto::{self, Request, Response};
+
+/// .deb 가 도우미를 설치하는 고정 경로 (polkit 정책의 `exec.path` 와 같아야 한다).
+pub const HELPER_PATH: &str = "/usr/lib/routeworker/routeworker-helper";
+/// pkexec 를 찾는 고정 경로 (`PATH` 에 기대지 않는다).
+const PKEXEC_PATHS: [&str; 2] = ["/usr/bin/pkexec", "/bin/pkexec"];
+/// 시험용 덮어쓰기 (모듈 설명 참조).
+pub const TEST_HELPER_ENV: &str = "ROUTEWORKER_TEST_HELPER";
+
+/// 도우미를 띄우는 방법.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Launch {
+    /// `pkexec <HELPER_PATH>` (일반 사용).
+    Pkexec { pkexec: PathBuf, helper: PathBuf },
+    /// 도우미를 직접 실행 (시험용 덮어쓰기, root 일 때만).
+    Direct(PathBuf),
+}
+
+fn is_file(path: &Path) -> bool {
+    path.metadata().is_ok_and(|m| m.is_file())
+}
+
+fn is_root() -> bool {
+    // SAFETY: geteuid 는 실패하지 않고 부작용이 없다.
+    unsafe { libc::geteuid() == 0 }
+}
+
+/// 시험용 덮어쓰기. 디버그 빌드 + root + 변수가 있고 파일이 있을 때만.
+fn test_override() -> Option<PathBuf> {
+    if !cfg!(debug_assertions) || !is_root() {
+        return None;
+    }
+    let path = PathBuf::from(std::env::var_os(TEST_HELPER_ENV)?);
+    is_file(&path).then_some(path)
+}
+
+/// 쓸 수 있는 도우미. `None` 이면 보기 전용이다 (AppImage, 또는 도우미·pkexec 가 없음).
+pub fn launch() -> Option<Launch> {
+    if let Some(path) = test_override() {
+        return Some(Launch::Direct(path));
+    }
+    let helper = PathBuf::from(HELPER_PATH);
+    let pkexec = PKEXEC_PATHS
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| is_file(p))?;
+    is_file(&helper).then_some(Launch::Pkexec { pkexec, helper })
+}
+
+/// 도우미 쪽 실패: 커널·도우미가 준 errno 와 문구, 또는 도우미를 띄우지 못함.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HelperError {
+    /// 도우미가 명령을 거부하거나 커널이 실패를 돌려줌.
+    Errno { errno: i32, message: String },
+    /// 도우미를 띄우지 못했거나 응답 없이 끝남 (인증 취소·거부 등). 화면에 그대로 보일 문구.
+    Launch(String),
+}
+
+/// 도우미 한 번 실행.
+pub struct Session {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+    /// 응답 없이 끝난 뒤의 오류 (다시 보내지 않는다).
+    dead: Option<String>,
+}
+
+impl Session {
+    pub fn start(launch: &Launch) -> Result<Self, HelperError> {
+        let mut command = match launch {
+            Launch::Pkexec { pkexec, helper } => {
+                let mut c = Command::new(pkexec);
+                c.arg(helper);
+                c
+            }
+            Launch::Direct(helper) => Command::new(helper),
+        };
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| HelperError::Launch(format!("편집 도우미를 실행하지 못했습니다: {e}")))?;
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().map(BufReader::new);
+        match stdout {
+            Some(stdout) => Ok(Self {
+                child,
+                stdin,
+                stdout,
+                dead: None,
+            }),
+            None => Err(HelperError::Launch(
+                "편집 도우미의 출력을 열지 못했습니다.".to_owned(),
+            )),
+        }
+    }
+
+    /// 명령 하나를 보내고 응답 한 줄을 받는다.
+    pub fn call(&mut self, request: &Request) -> Result<(), HelperError> {
+        if let Some(reason) = &self.dead {
+            return Err(HelperError::Launch(reason.clone()));
+        }
+        let line = serde_json::to_string(request)
+            .map_err(|e| HelperError::Launch(format!("명령을 만들지 못했습니다: {e}")))?;
+        let sent = match self.stdin.as_mut() {
+            Some(stdin) => writeln!(stdin, "{line}")
+                .and_then(|()| stdin.flush())
+                .is_ok(),
+            None => false,
+        };
+        let mut reply = String::new();
+        let read = if sent {
+            self.stdout.read_line(&mut reply).unwrap_or(0)
+        } else {
+            0
+        };
+        if read == 0 {
+            // 응답 없이 끝났다: pkexec 가 인증을 받지 못했거나 도우미가 죽었다.
+            let reason = self.exit_reason();
+            self.dead = Some(reason.clone());
+            return Err(HelperError::Launch(reason));
+        }
+        let response: Response = serde_json::from_str(reply.trim_end()).map_err(|e| {
+            HelperError::Launch(format!("편집 도우미의 응답을 해석하지 못했습니다: {e}"))
+        })?;
+        if response.ok {
+            Ok(())
+        } else {
+            Err(HelperError::Errno {
+                errno: response.errno,
+                message: response.message,
+            })
+        }
+    }
+
+    /// 표준 입력을 닫고 끝날 때까지 기다린 뒤, 끝난 이유를 문구로 만든다.
+    fn exit_reason(&mut self) -> String {
+        self.stdin = None;
+        let status = self.child.wait();
+        let mut stderr = String::new();
+        if let Some(mut err) = self.child.stderr.take() {
+            let _ = err.by_ref().take(4096).read_to_string(&mut stderr);
+        }
+        let detail = stderr.trim();
+        let detail = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(" ({detail})")
+        };
+        match status.ok().and_then(|s| s.code()) {
+            // pkexec(1): 126 = 인증 창을 닫음, 127 = 인증 실패·권한 없음·에이전트 없음.
+            Some(126) => format!("인증이 취소되었습니다.{detail}"),
+            Some(127) => format!(
+                "권한을 얻지 못했습니다. 인증에 실패했거나 인증 에이전트를 찾지 못했습니다.{detail}"
+            ),
+            Some(code) => format!("편집 도우미가 응답 없이 끝났습니다 (종료 코드 {code}).{detail}"),
+            None => format!("편집 도우미가 응답 없이 끝났습니다.{detail}"),
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // 표준 입력을 닫으면 도우미는 끝난다.
+        self.stdin = None;
+        let _ = self.child.wait();
+    }
+}
+
+/// [`batch`] 안에서 쓰는 세션 (처음 명령 때 띄운다). 띄우기에 실패하면 그 오류를 기억해 다시 띄우지 않는다
+/// (인증 창이 여러 번 뜨지 않게).
+enum BatchState {
+    NotStarted,
+    Running(Session),
+    Failed(HelperError),
+}
+
+thread_local! {
+    static BATCH: RefCell<Option<BatchState>> = const { RefCell::new(None) };
+}
+
+/// `f` 안의 도우미 명령을 도우미 한 번 실행으로 보낸다 (안에서 다시 부르면 바깥 배치를 그대로 쓴다).
+pub fn batch<R>(f: impl FnOnce() -> R) -> R {
+    let outer = BATCH.with(|b| {
+        let mut b = b.borrow_mut();
+        if b.is_some() {
+            true
+        } else {
+            *b = Some(BatchState::NotStarted);
+            false
+        }
+    });
+    if outer {
+        return f();
+    }
+    // 끝날 때(패닉 포함) 세션을 닫는다.
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            let state = BATCH.with(|b| b.borrow_mut().take());
+            drop(state);
+        }
+    }
+    let _reset = Reset;
+    f()
+}
+
+/// 명령 하나를 보낸다 (배치 안이면 배치의 세션, 밖이면 한 번 띄우고 닫는다).
+pub fn call(request: &Request) -> Result<(), HelperError> {
+    let in_batch = BATCH.with(|b| b.borrow().is_some());
+    if !in_batch {
+        let launch = launch().ok_or_else(not_installed)?;
+        return Session::start(&launch)?.call(request);
+    }
+    BATCH.with(|b| {
+        let mut b = b.borrow_mut();
+        let state = b.as_mut().expect("배치 상태");
+        if matches!(state, BatchState::NotStarted) {
+            *state = match launch()
+                .ok_or_else(not_installed)
+                .and_then(|l| Session::start(&l))
+            {
+                Ok(s) => BatchState::Running(s),
+                Err(e) => BatchState::Failed(e),
+            };
+        }
+        match state {
+            BatchState::Running(session) => session.call(request),
+            BatchState::Failed(e) => Err(e.clone()),
+            BatchState::NotStarted => unreachable!(),
+        }
+    })
+}
+
+fn not_installed() -> HelperError {
+    HelperError::Launch(format!(
+        "편집 도우미({HELPER_PATH})나 pkexec 가 없어 라우트를 바꿀 수 없습니다 (보기 전용)."
+    ))
+}
+
+/// errno → 화면 문구 (docs/LINUX.md 4절의 실측 넷은 따로 안내한다).
+pub fn errno_hint(errno: i32, message: &str) -> String {
+    match errno {
+        17 => "같은 대상·메트릭의 라우트가 이미 있습니다.".to_owned(),
+        3 => "해당 라우트를 찾을 수 없습니다. 이미 지워졌거나 바뀌었을 수 있습니다 (새로 고침 후 다시 시도하세요)."
+            .to_owned(),
+        101 => "게이트웨이가 인터페이스의 서브넷 밖에 있어 도달할 수 없습니다. 게이트웨이와 인터페이스를 확인하세요."
+            .to_owned(),
+        1 => "권한이 없습니다 (라우트를 바꾸려면 관리자 인증이 필요합니다).".to_owned(),
+        2 => "바꿀 라우트를 찾을 수 없습니다 (새로 고침 후 다시 시도하세요).".to_owned(),
+        19 => "인터페이스를 찾을 수 없습니다.".to_owned(),
+        proto::ENOTUNIQ => "같은 대상·메트릭의 라우트가 여럿이라 바꿀 라우트를 정할 수 없습니다.".to_owned(),
+        proto::EINVAL => format!(
+            "매개 변수가 올바르지 않습니다. 대상/게이트웨이/인터페이스 조합을 확인하세요 ({message})."
+        ),
+        _ => message.to_owned(),
+    }
+}
+
+/// 도우미 오류 → "{작업} 실패: {안내} (오류 N)" (Windows 판 문구 모양과 같다).
+pub fn error_text(what: &str, error: &HelperError) -> String {
+    match error {
+        HelperError::Errno { errno, message } => {
+            format!(
+                "{what} 실패: {} (오류 {errno})",
+                errno_hint(*errno, message)
+            )
+        }
+        HelperError::Launch(reason) => format!("{what} 실패: {reason}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_texts() {
+        let e = |errno| HelperError::Errno {
+            errno,
+            message: "x".to_owned(),
+        };
+        assert_eq!(
+            error_text("라우트 추가", &e(17)),
+            "라우트 추가 실패: 같은 대상·메트릭의 라우트가 이미 있습니다. (오류 17)"
+        );
+        assert!(error_text("라우트 삭제", &e(3)).contains("찾을 수 없습니다"));
+        assert!(error_text("라우트 추가", &e(101)).contains("서브넷 밖"));
+        assert!(error_text("라우트 추가", &e(1)).contains("권한이 없습니다"));
+        assert!(error_text("라우트 추가", &e(22)).contains("(x)"));
+        assert_eq!(
+            error_text(
+                "라우트 추가",
+                &HelperError::Launch("인증이 취소되었습니다.".to_owned())
+            ),
+            "라우트 추가 실패: 인증이 취소되었습니다."
+        );
+    }
+
+    /// 시험용 덮어쓰기는 root 가 아니면 읽지 않는다 (호스트의 일반 사용자 `cargo test` 에서 확인된다).
+    #[test]
+    fn test_override_needs_root() {
+        if !is_root() {
+            assert_eq!(test_override(), None);
+        }
+    }
+
+    /// 도우미가 아닌 것을 띄우면 응답 없이 끝난 이유를 돌려주고, 배치는 다시 띄우지 않는다.
+    #[test]
+    fn session_reports_exit_without_reply() {
+        let launch = Launch::Direct(PathBuf::from("/bin/true"));
+        let mut s = Session::start(&launch).expect("start /bin/true");
+        let req = Request::Add {
+            dest: "198.51.100.0".parse().unwrap(),
+            prefix: 24,
+            gateway: None,
+            ifindex: 1,
+            metric: 1,
+            table: 254,
+        };
+        let err = s.call(&req).unwrap_err();
+        assert!(
+            matches!(&err, HelperError::Launch(m) if m.contains("응답 없이")),
+            "{err:?}"
+        );
+        // 두 번째 명령도 같은 오류 (다시 띄우지 않음).
+        assert_eq!(s.call(&req).unwrap_err(), err);
+    }
+}

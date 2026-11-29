@@ -7,11 +7,11 @@ mod route;
 
 use std::net::IpAddr;
 
-use super::{CommandStyle, EditMode, PlatformCaps};
+use super::{CommandStyle, EditMode, PlatformCaps, RouteNotes};
 use crate::model::{PersistentRoute, Route, RouteSpec, prefix_to_mask_v4};
 
 pub use elevate::{is_elevated, relaunch_as_admin as relaunch_elevated};
-pub use route::{add_route, delete_route, list_interfaces, list_routes, set_metric};
+pub use route::{add_route, delete_route, list_interfaces, list_routes};
 
 /// 수정/삭제 시 그대로 API에 돌려주는 원본 행.
 pub type RawRoute = windows::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2;
@@ -35,7 +35,44 @@ pub fn caps() -> PlatformCaps {
         persistent: true,
         edit_mode: EditMode::RelaunchElevated,
         command_style: CommandStyle::Windows,
+        max_metric: 9999,
+        route_filters: false,
     }
+}
+
+/// v0.2.1 의 `App::apply_form` 편집 순서 그대로: 키가 같으면 메트릭만 바꾸고(`SetIpForwardEntry2`),
+/// 키가 바뀌면 새 라우트를 먼저 만들고 성공했을 때만 기존 것을 지운다.
+pub fn edit_route(old: &Route, spec: &RouteSpec) -> Result<(), String> {
+    if old.key() == spec.key() {
+        if old.metric != spec.metric {
+            route::set_metric(old, spec.metric)?;
+        }
+    } else {
+        // 새 라우트를 먼저 만들고 성공했을 때만 기존 것을 지운다.
+        add_route(spec)?;
+        delete_route(old)
+            .map_err(|e| format!("새 라우트는 추가했지만 기존 라우트를 지우지 못했습니다: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Windows 는 묶을 것이 없다 (이미 관리자 권한으로 실행 중).
+pub fn batch<R>(f: impl FnOnce() -> R) -> R {
+    f()
+}
+
+/// Windows 는 행마다 덧붙이거나 막을 것이 없다.
+pub fn route_notes(_route: &Route, _all: &[Route]) -> RouteNotes {
+    RouteNotes::default()
+}
+
+/// 화면의 Windows 문구(`route ADD`/`netsh`)를 쓴다.
+pub fn route_command(_route: &Route, _name: &dyn Fn(u32) -> String) -> Option<String> {
+    None
+}
+
+pub fn add_route_warning(_spec: &RouteSpec) -> Option<String> {
+    None
 }
 
 pub fn persistent_list() -> Result<Vec<PersistentRoute>, String> {

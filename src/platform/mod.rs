@@ -3,6 +3,8 @@
 //! 컴파일하는 OS 의 백엔드 하나(`windows` 또는 `linux`)를 고르고, 함수 모양은 여기서 고정한다.
 //! 오류는 화면에 그대로 보일 한국어 문구다.
 
+use std::net::IpAddr;
+
 use crate::model::{Interface, PersistentRoute, Route, RouteSpec};
 
 #[cfg(windows)]
@@ -34,6 +36,39 @@ pub struct PlatformCaps {
     pub persistent: bool,
     pub edit_mode: EditMode,
     pub command_style: CommandStyle,
+    /// 메트릭 입력 칸의 최댓값 (Windows: 9999, Linux: `u32` 전체).
+    pub max_metric: u32,
+    /// 라우팅 테이블(main/모든 테이블)·`fe80::/64` 필터를 보이는지 (Linux).
+    pub route_filters: bool,
+}
+
+/// 화면이 행마다 OS 에 따라 덧붙이거나 막을 것. Windows 는 모두 비어 있다(`Default`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RouteNotes {
+    /// 기본(main)이 아닌 테이블이면 그 이름 (Linux). 기본 필터에서 숨긴다.
+    pub other_table: Option<String>,
+    /// 링크가 내려갔는지 (Linux: 라우트의 `linkdown` 플래그). `None` 이면 인터페이스 연결 상태로 본다 (Windows).
+    pub link_down: Option<bool>,
+    /// unicast 가 아닌 종류 (blackhole 등). "유형" 열에 덧붙인다.
+    pub type_text: Option<String>,
+    /// 다중 경로 라우트의 nexthop (둘 이상일 때만).
+    pub hops: Vec<RouteHop>,
+    /// nexthop 객체 id (Linux `nhid`).
+    pub nhid: Option<u32>,
+    /// 편집할 수 없는 이유 (버튼을 끄고 툴팁으로 보인다).
+    pub no_edit: Option<String>,
+    /// 삭제할 수 없는 이유.
+    pub no_delete: Option<String>,
+}
+
+/// 다중 경로 라우트의 nexthop 하나.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteHop {
+    pub gateway: Option<IpAddr>,
+    pub if_index: u32,
+    /// dead 또는 linkdown.
+    pub down: bool,
+    pub weight: u16,
 }
 
 /// 라우트를 바꿀 권한을 얻는 방식.
@@ -95,14 +130,43 @@ pub fn add_route(spec: &RouteSpec) -> Result<(), String> {
     imp::add_route(spec)
 }
 
-/// 기존 라우트의 메트릭만 바꾼다 (키가 같을 때만 부른다).
-pub fn set_metric(route: &Route, metric: u32) -> Result<(), String> {
-    imp::set_metric(route, metric)
+/// 기존 라우트를 폼의 사양으로 바꾼다 (활성 테이블만. 영구 항목은 화면이 따로 다룬다).
+///
+/// - Windows (v0.2.1 과 같은 순서): 키(대상/게이트웨이/인터페이스)가 같으면 메트릭만 바꾸고,
+///   키가 바뀌면 새 라우트를 추가한 뒤 성공했을 때만 기존 라우트를 지운다.
+/// - Linux (docs/LINUX.md 4절): 게이트웨이·장치만 바뀌면 `NLM_F_REPLACE`, 대상·메트릭이 바뀌면
+///   "추가(EXCL) → 옛 라우트 정확히 삭제", 같은 대상·메트릭 라우트가 여럿이면 막는다.
+pub fn edit_route(old: &Route, spec: &RouteSpec) -> Result<(), String> {
+    imp::edit_route(old, spec)
 }
 
 /// 활성 라우팅 테이블에서 라우트를 삭제한다.
 pub fn delete_route(route: &Route) -> Result<(), String> {
     imp::delete_route(route)
+}
+
+/// `f` 안의 변경을 한 묶음으로 보낸다. Linux: 도우미를 한 번만 띄운다(인증 한 번). Windows: 그냥 `f()`.
+pub fn batch<R>(f: impl FnOnce() -> R) -> R {
+    imp::batch(f)
+}
+
+// ---------------------------------------------------------------------------
+// 화면에 보일 것
+// ---------------------------------------------------------------------------
+
+/// 행마다 덧붙이거나 막을 것. `all` 은 지금의 라우트 목록 (같은 키 라우트 수를 셀 때 쓴다).
+pub fn route_notes(route: &Route, all: &[Route]) -> RouteNotes {
+    imp::route_notes(route, all)
+}
+
+/// OS 고유의 "명령으로 복사" 문구. `None` 이면 화면의 Windows 문구(`route ADD`/`netsh`)를 쓴다.
+pub fn route_command(route: &Route, name: &dyn Fn(u32) -> String) -> Option<String> {
+    imp::route_command(route, name)
+}
+
+/// "지금만" 추가할 때 폼에 보일 경고 (Linux 3단계: NetworkManager 가 관리하는 장치).
+pub fn add_route_warning(spec: &RouteSpec) -> Option<String> {
+    imp::add_route_warning(spec)
 }
 
 // ---------------------------------------------------------------------------
