@@ -758,6 +758,7 @@ impl App {
         match self.caps.edit_mode {
             EditMode::RelaunchElevated => "관리자 권한이 필요합니다",
             EditMode::Helper | EditMode::ReadOnly => "보기 전용 모드입니다",
+            EditMode::AppImage => "AppImage 판은 보기 전용입니다",
         }
     }
 
@@ -772,6 +773,9 @@ impl App {
                 "보기 전용 모드 — 편집 도우미가 설치되어 있지 않아 라우트를 추가/편집/삭제할 수 없습니다 \
                  (.deb 패키지로 설치하면 편집할 수 있습니다)."
             }
+            EditMode::AppImage => {
+                "보기 전용(AppImage) — AppImage 판은 라우트를 바꾸지 않습니다. 편집하려면 .deb 패키지를 설치하세요."
+            }
         }
     }
 
@@ -782,6 +786,7 @@ impl App {
             (EditMode::RelaunchElevated, false) => "일반 사용자",
             (EditMode::Helper, true) => "편집 가능(인증 필요)",
             (EditMode::Helper | EditMode::ReadOnly, _) => "보기 전용",
+            (EditMode::AppImage, _) => "보기 전용(AppImage)",
         }
     }
 

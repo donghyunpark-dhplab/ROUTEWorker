@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=RouteWorker
+GenericName=Routing Table Editor
+GenericName[ko]=라우팅 테이블 편집기
+Comment=View, add, edit and delete network routes
+Comment[ko]=네트워크 라우트 보기·추가·편집·삭제
+Exec=routeworker
+Icon=com.dhplab.routeworker
+Terminal=false
+Categories=Network;
+Keywords=route;routing;network;ip;gateway;metric;
+Keywords[ko]=라우트;라우팅;네트워크;게이트웨이;메트릭;
+StartupWMClass=com.dhplab.routeworker

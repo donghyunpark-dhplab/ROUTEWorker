@@ -106,7 +106,10 @@ pub fn caps() -> PlatformCaps {
         interface_metric: false,
         // NM 이 시스템 버스에 있을 때만 영구 기능을 보인다 (docs/LINUX.md 1·6절).
         persistent: nm::available(),
-        edit_mode: if helper_client::launch().is_some() {
+        // AppImage 판은 .deb 의 도우미가 설치되어 있어도 쓰지 않는다 (판이 다르면 명령 형식이 어긋날 수 있다).
+        edit_mode: if helper_client::is_appimage() {
+            EditMode::AppImage
+        } else if helper_client::launch().is_some() {
             EditMode::Helper
         } else {
             EditMode::ReadOnly
