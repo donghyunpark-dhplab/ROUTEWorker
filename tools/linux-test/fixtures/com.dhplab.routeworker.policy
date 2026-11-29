@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>DHPLab Consulting</vendor>
+  <vendor_url>https://dhplab.com</vendor_url>
+  <action id="com.dhplab.routeworker.modify-routes">
+    <description>Modify network routes</description>
+    <description xml:lang="ko">네트워크 라우트 변경</description>
+    <message>Authentication is required to modify network routes</message>
+    <message xml:lang="ko">네트워크 라우트를 바꾸려면 인증이 필요합니다</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/routeworker/routeworker-helper</annotate>
+  </action>
+</policyconfig>

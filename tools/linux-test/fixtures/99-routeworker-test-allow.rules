@@ -1,0 +1,6 @@
+// 시험 전용: 컨테이너에는 logind 세션이 없어 인증 에이전트가 붙을 수 없으므로, 규칙 한 줄로 "인증 성공"을 흉내 낸다.
+polkit.addRule(function(action, subject) {
+    if (action.id == "com.dhplab.routeworker.modify-routes" && subject.user == "tester") {
+        return polkit.Result.YES;
+    }
+});
