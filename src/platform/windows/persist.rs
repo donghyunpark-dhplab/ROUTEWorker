@@ -9,23 +9,9 @@ use std::net::Ipv4Addr;
 
 use windows_registry::LOCAL_MACHINE;
 
+use crate::model::PersistentRoute;
+
 const KEY_PATH: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\PersistentRoutes";
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PersistentRoute {
-    pub dest: Ipv4Addr,
-    pub mask: Ipv4Addr,
-    pub gateway: Ipv4Addr,
-    pub metric: i32,
-    /// 레지스트리 값 이름 원문 (삭제 시 사용).
-    pub value_name: String,
-}
-
-impl PersistentRoute {
-    pub fn matches(&self, dest: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr) -> bool {
-        self.dest == dest && self.mask == mask && self.gateway == gateway
-    }
-}
 
 /// `10.0.0.0,255.0.0.0,192.168.0.1,1` 형식의 값 이름을 해석한다.
 pub fn parse_value_name(name: &str) -> Option<PersistentRoute> {

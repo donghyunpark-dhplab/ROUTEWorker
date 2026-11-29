@@ -6,10 +6,9 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
-use crate::elevate;
 use crate::icons::{self, Icon};
-use crate::persist::{self, PersistentRoute};
-use crate::route::{self, Interface, Route, RouteKey, RouteSpec};
+use crate::model::{self, Interface, PersistentRoute, Route, RouteKey, RouteSpec};
+use crate::platform::{self, CommandStyle, EditMode, PlatformCaps};
 use crate::selection::Selection;
 
 pub const APP_TITLE: &str = "RouteWorker";
@@ -103,11 +102,11 @@ impl RouteForm {
 
     /// 입력을 검증해 라우트 사양으로 바꾼다.
     fn build(&self, interfaces: &[Interface]) -> Result<RouteSpec, String> {
-        let (dest, prefix_len) = route::parse_destination(&self.dest, &self.mask)?;
-        let gateway = route::parse_gateway(&self.gateway, dest)?;
+        let (dest, prefix_len) = model::parse_destination(&self.dest, &self.mask)?;
+        let gateway = model::parse_gateway(&self.gateway, dest)?;
         let if_index = match (self.if_index, gateway) {
             (Some(index), _) => index,
-            (None, Some(gw)) => route::pick_interface(gw, interfaces).ok_or_else(|| {
+            (None, Some(gw)) => model::pick_interface(gw, interfaces).ok_or_else(|| {
                 format!(
                     "게이트웨이 {gw}와 같은 서브넷에 있는 인터페이스를 찾지 못했습니다. \
                      인터페이스를 직접 선택하세요."
@@ -151,6 +150,8 @@ enum RowAction {
 }
 
 pub struct App {
+    /// 화면이 OS 에 따라 숨기거나 바꿀 것.
+    caps: PlatformCaps,
     elevated: bool,
     routes: Vec<Route>,
     interfaces: Vec<Interface>,
@@ -190,7 +191,8 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         icons::install(&cc.egui_ctx);
         let mut app = Self {
-            elevated: elevate::is_elevated(),
+            caps: platform::caps(),
+            elevated: platform::is_elevated(),
             routes: Vec::new(),
             interfaces: Vec::new(),
             persistent: Vec::new(),
@@ -217,15 +219,15 @@ impl App {
     fn refresh(&mut self) {
         self.last_refresh = Instant::now();
         let mut errors = Vec::new();
-        match route::list_interfaces() {
+        match platform::list_interfaces() {
             Ok(v) => self.interfaces = v,
             Err(e) => errors.push(e),
         }
-        match route::list_routes() {
+        match platform::list_routes() {
             Ok(v) => self.routes = v,
             Err(e) => errors.push(e),
         }
-        match persist::list() {
+        match platform::persistent_list() {
             Ok(v) => self.persistent = v,
             Err(e) => errors.push(e),
         }
@@ -259,8 +261,40 @@ impl App {
         let (IpAddr::V4(dest), IpAddr::V4(gw)) = (r.dest, r.next_hop) else {
             return None;
         };
-        let mask = route::prefix_to_mask_v4(r.prefix_len);
+        let mask = model::prefix_to_mask_v4(r.prefix_len);
         self.persistent.iter().find(|p| p.matches(dest, mask, gw))
+    }
+
+    /// 편집할 수 없을 때 버튼에 보이는 이유.
+    fn no_edit_hint(&self) -> &'static str {
+        match self.caps.edit_mode {
+            EditMode::RelaunchElevated => "관리자 권한이 필요합니다",
+            EditMode::Helper | EditMode::ReadOnly => "보기 전용 모드입니다",
+        }
+    }
+
+    /// 편집할 수 없을 때 도구 모음 아래에 보이는 안내.
+    fn read_only_banner(&self) -> &'static str {
+        match self.caps.edit_mode {
+            EditMode::RelaunchElevated => {
+                "읽기 전용 모드 — 라우트를 추가/편집/삭제하려면 관리자 권한이 필요합니다."
+            }
+            EditMode::Helper => "보기 전용 모드 — 편집 도우미를 실행할 수 없습니다.",
+            EditMode::ReadOnly => {
+                "보기 전용 모드 — 편집 도우미가 설치되어 있지 않아 라우트를 추가/편집/삭제할 수 없습니다 \
+                 (.deb 패키지로 설치하면 편집할 수 있습니다)."
+            }
+        }
+    }
+
+    /// 상태 표시줄 오른쪽 끝의 권한 표시.
+    fn edit_mode_text(&self) -> &'static str {
+        match (self.caps.edit_mode, self.elevated) {
+            (EditMode::RelaunchElevated, true) => "관리자",
+            (EditMode::RelaunchElevated, false) => "일반 사용자",
+            (EditMode::Helper, true) => "편집 가능(인증 필요)",
+            (EditMode::Helper | EditMode::ReadOnly, _) => "보기 전용",
+        }
     }
 
     /// 선택된 라우트를 화면에 보이는 순서대로 돌려준다.
@@ -305,6 +339,19 @@ impl App {
 
     /// 사용자가 같은 일을 명령줄로 할 때 쓸 수 있는 명령.
     fn command_text(&self, r: &Route) -> String {
+        if self.caps.command_style == CommandStyle::IpRoute {
+            let via = if r.is_on_link() {
+                String::new()
+            } else {
+                format!(" via {}", r.next_hop)
+            };
+            return format!(
+                "ip route add {}{via} dev {} metric {} proto static",
+                r.dest_text(),
+                self.interface_name(r.if_index),
+                r.metric
+            );
+        }
         match (r.dest, r.next_hop) {
             (IpAddr::V4(dest), IpAddr::V4(gw)) => format!(
                 "route ADD {dest} MASK {} {gw} METRIC {} IF {}",
@@ -332,23 +379,23 @@ impl App {
 
         let message = match &form.editing {
             None => {
-                route::add_route(&spec)?;
+                platform::add_route(&spec)?;
                 format!("라우트 {}/{} 추가됨", spec.dest, spec.prefix_len)
             }
             Some(old) => {
                 if old.key() == spec.key() {
                     if old.metric != spec.metric {
-                        route::set_metric(old, spec.metric)?;
+                        platform::set_metric(old, spec.metric)?;
                     }
                 } else {
                     // 새 라우트를 먼저 만들고 성공했을 때만 기존 것을 지운다.
-                    route::add_route(&spec)?;
-                    route::delete_route(old).map_err(|e| {
+                    platform::add_route(&spec)?;
+                    platform::delete_route(old).map_err(|e| {
                         format!("새 라우트는 추가했지만 기존 라우트를 지우지 못했습니다: {e}")
                     })?;
                 }
                 if let Some(entry) = self.persistent_entry(old).cloned() {
-                    persist::remove(&entry.value_name)
+                    platform::persistent_delete(&entry)
                         .map_err(|e| format!("활성 라우트는 변경했지만 {e}"))?;
                 }
                 format!("라우트 {}/{} 변경됨", spec.dest, spec.prefix_len)
@@ -356,15 +403,12 @@ impl App {
         };
 
         if form.persistent
-            && let (IpAddr::V4(dest), Some(IpAddr::V4(gw))) = (spec.dest, spec.gateway)
-        {
-            persist::add(
-                dest,
-                route::prefix_to_mask_v4(spec.prefix_len),
-                gw,
-                spec.metric.max(1),
+            && matches!(
+                (spec.dest, spec.gateway),
+                (IpAddr::V4(_), Some(IpAddr::V4(_)))
             )
-            .map_err(|e| format!("활성 라우트는 적용했지만 {e}"))?;
+        {
+            platform::persistent_add(&spec).map_err(|e| format!("활성 라우트는 적용했지만 {e}"))?;
             return Ok(format!("{message} (영구 저장)"));
         }
         Ok(message)
@@ -372,9 +416,9 @@ impl App {
 
     fn delete_route(&mut self, r: &Route) -> Result<String, String> {
         let entry = self.persistent_entry(r).cloned();
-        route::delete_route(r)?;
+        platform::delete_route(r)?;
         if let Some(entry) = entry {
-            persist::remove(&entry.value_name)
+            platform::persistent_delete(&entry)
                 .map_err(|e| format!("활성 라우트는 삭제했지만 {e}"))?;
             // 같은 영구 항목을 공유하는 다른 라우트가 다시 지우려 하지 않게 한다.
             self.persistent.retain(|p| p.value_name != entry.value_name);
@@ -437,7 +481,7 @@ impl App {
             }
             ui.separator();
 
-            let hint = "관리자 권한이 필요합니다";
+            let hint = self.no_edit_hint();
             if ui
                 .add_enabled(
                     self.elevated,
@@ -487,11 +531,13 @@ impl App {
 
             ui.separator();
             ui.selectable_value(&mut self.tab, Tab::Active, "활성 라우트");
-            ui.selectable_value(
-                &mut self.tab,
-                Tab::Persistent,
-                format!("영구 라우트 ({})", self.persistent.len()),
-            );
+            if self.caps.persistent {
+                ui.selectable_value(
+                    &mut self.tab,
+                    Tab::Persistent,
+                    format!("영구 라우트 ({})", self.persistent.len()),
+                );
+            }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
@@ -520,26 +566,29 @@ impl App {
                 );
                 ui.separator();
                 ui.checkbox(&mut self.show_disconnected, "연결 끊긴 인터페이스 포함")
-                    .on_hover_text(
-                        "route print 는 연결이 끊긴 인터페이스의 라우트를 보여 주지 않습니다",
-                    );
+                    .on_hover_text(match self.caps.command_style {
+                        CommandStyle::Windows => {
+                            "route print 는 연결이 끊긴 인터페이스의 라우트를 보여 주지 않습니다"
+                        }
+                        CommandStyle::IpRoute => {
+                            "케이블이 빠지는 등 링크가 내려간(linkdown) 인터페이스의 라우트는 기본으로 숨깁니다"
+                        }
+                    });
             });
             ui.add_space(4.0);
         }
 
         if !self.elevated {
+            let banner = self.read_only_banner();
+            let relaunch = self.caps.edit_mode == EditMode::RelaunchElevated;
             ui.horizontal(|ui| {
-                icons::label(
-                    ui,
-                    Icon::TriangleAlert,
-                    COLOR_WARN,
-                    "읽기 전용 모드 — 라우트를 추가/편집/삭제하려면 관리자 권한이 필요합니다.",
-                );
-                if ui
-                    .button((icons::rich(Icon::Shield), "관리자 권한으로 다시 시작"))
-                    .clicked()
+                icons::label(ui, Icon::TriangleAlert, COLOR_WARN, banner);
+                if relaunch
+                    && ui
+                        .button((icons::rich(Icon::Shield), "관리자 권한으로 다시 시작"))
+                        .clicked()
                 {
-                    match elevate::relaunch_as_admin() {
+                    match platform::relaunch_elevated() {
                         Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
                         Err(e) => self.status = Some((false, e)),
                     }
@@ -559,7 +608,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let selected = self.selected_routes().len();
                 ui.weak(format!(
-                    "{}표시 {}개 / 전체 {}개 · 영구 {}개 · {}",
+                    "{}표시 {}개 / 전체 {}개 · {}{}",
                     if selected > 0 {
                         format!("선택 {selected}개 · ")
                     } else {
@@ -567,12 +616,12 @@ impl App {
                     },
                     self.visible_routes().len(),
                     self.routes.len(),
-                    self.persistent.len(),
-                    if self.elevated {
-                        "관리자"
+                    if self.caps.persistent {
+                        format!("영구 {}개 · ", self.persistent.len())
                     } else {
-                        "일반 사용자"
+                        String::new()
                     },
+                    self.edit_mode_text(),
                 ));
             });
         });
@@ -659,11 +708,13 @@ impl App {
         let mut action: Option<RowAction> = None;
         let elevated = self.elevated;
         let modifiers = ui.input(|i| i.modifiers);
+        let interface_metric = self.caps.interface_metric;
+        let show_persistent = self.caps.persistent;
 
         // 행 클릭이 라벨의 텍스트 선택에 가로채이지 않게 한다.
         ui.style_mut().interaction.selectable_labels = false;
 
-        TableBuilder::new(ui)
+        let mut table = TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
             .sense(egui::Sense::click())
@@ -672,9 +723,16 @@ impl App {
             .column(Column::initial(130.0).at_least(80.0).clip(true))
             .column(Column::initial(200.0).at_least(100.0).clip(true))
             .column(Column::initial(200.0).at_least(100.0).clip(true))
-            .column(Column::initial(70.0).at_least(50.0))
-            .column(Column::initial(70.0).at_least(50.0))
-            .column(Column::remainder().at_least(50.0))
+            .column(Column::initial(70.0).at_least(50.0));
+        // 마지막 열(영구, 없으면 유형)이 남은 폭을 차지한다.
+        table = if show_persistent {
+            table
+                .column(Column::initial(70.0).at_least(50.0))
+                .column(Column::remainder().at_least(50.0))
+        } else {
+            table.column(Column::remainder().at_least(50.0))
+        };
+        table
             .min_scrolled_height(0.0)
             .header(ROW_HEIGHT + 2.0, |mut header| {
                 header.col(|ui| self.header_cell(ui, "대상 네트워크", SortColumn::Dest));
@@ -685,7 +743,9 @@ impl App {
                 header.col(|ui| self.header_cell(ui, "인터페이스", SortColumn::Interface));
                 header.col(|ui| self.header_cell(ui, "메트릭", SortColumn::Metric));
                 header.col(|ui| self.header_cell(ui, "유형", SortColumn::Kind));
-                header.col(|ui| self.header_cell(ui, "영구", SortColumn::Persistent));
+                if show_persistent {
+                    header.col(|ui| self.header_cell(ui, "영구", SortColumn::Persistent));
+                }
             })
             .body(|body| {
                 body.rows(ROW_HEIGHT, visible.len(), |mut row| {
@@ -731,21 +791,27 @@ impl App {
                         }
                     });
                     row.col(|ui| {
-                        ui.label(text(self.effective_metric(r).to_string(), false))
-                            .on_hover_text(format!(
-                                "라우트 메트릭 {} + 인터페이스 메트릭 {}",
-                                r.metric,
-                                self.effective_metric(r) - r.metric
-                            ));
+                        if interface_metric {
+                            ui.label(text(self.effective_metric(r).to_string(), false))
+                                .on_hover_text(format!(
+                                    "라우트 메트릭 {} + 인터페이스 메트릭 {}",
+                                    r.metric,
+                                    self.effective_metric(r) - r.metric
+                                ));
+                        } else {
+                            ui.label(text(r.metric.to_string(), false));
+                        }
                     });
                     row.col(|ui| {
                         ui.label(text(r.kind_text(), false));
                     });
-                    row.col(|ui| {
-                        if self.persistent_entry(r).is_some() {
-                            icons::label(ui, Icon::Check, COLOR_OK, "영구");
-                        }
-                    });
+                    if show_persistent {
+                        row.col(|ui| {
+                            if self.persistent_entry(r).is_some() {
+                                icons::label(ui, Icon::Check, COLOR_OK, "영구");
+                            }
+                        });
+                    }
 
                     let response = row.response();
                     if response.clicked() {
@@ -824,7 +890,9 @@ impl App {
                     .map(|r| self.command_text(r))
                     .collect();
                 if !commands.is_empty() {
-                    ui.ctx().copy_text(commands.join("\r\n"));
+                    // 붙여 넣을 셸의 줄바꿈 (Windows: CRLF).
+                    let newline = if cfg!(windows) { "\r\n" } else { "\n" };
+                    ui.ctx().copy_text(commands.join(newline));
                     self.status = Some((
                         true,
                         format!("명령 {}개를 클립보드에 복사했습니다", commands.len()),
@@ -848,6 +916,7 @@ impl App {
 
         let mut delete: Option<PersistentRoute> = None;
         let elevated = self.elevated;
+        let hint = self.no_edit_hint();
         TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
@@ -878,7 +947,7 @@ impl App {
                     let p = &self.persistent[row.index()];
                     let active = self.routes.iter().any(|r| {
                         r.dest == IpAddr::V4(p.dest)
-                            && route::prefix_to_mask_v4(r.prefix_len) == p.mask
+                            && model::prefix_to_mask_v4(r.prefix_len) == p.mask
                             && r.next_hop == IpAddr::V4(p.gateway)
                     });
                     row.col(|ui| {
@@ -910,7 +979,7 @@ impl App {
                                 elevated,
                                 egui::Button::new((icons::rich(Icon::Trash), "삭제")),
                             )
-                            .on_disabled_hover_text("관리자 권한이 필요합니다")
+                            .on_disabled_hover_text(hint)
                             .clicked()
                         {
                             delete = Some(p.clone());
@@ -993,16 +1062,20 @@ impl App {
                     ui.label("메트릭");
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut form.metric).range(0..=9999));
-                        ui.weak("실제 값 = 이 값 + 인터페이스 메트릭");
+                        if self.caps.interface_metric {
+                            ui.weak("실제 값 = 이 값 + 인터페이스 메트릭");
+                        }
                     });
                     ui.end_row();
 
-                    ui.label("영구 라우트");
-                    ui.checkbox(
-                        &mut form.persistent,
-                        "재부팅 후에도 유지 (IPv4, 게이트웨이 필수)",
-                    );
-                    ui.end_row();
+                    if self.caps.persistent {
+                        ui.label("영구 라우트");
+                        ui.checkbox(
+                            &mut form.persistent,
+                            "재부팅 후에도 유지 (IPv4, 게이트웨이 필수)",
+                        );
+                        ui.end_row();
+                    }
                 });
 
             ui.add_space(8.0);
@@ -1145,7 +1218,7 @@ impl App {
         if yes {
             let result = match &confirm {
                 Confirm::DeleteRoutes(routes) => self.delete_routes(routes),
-                Confirm::DeletePersistent(p) => persist::remove(&p.value_name)
+                Confirm::DeletePersistent(p) => platform::persistent_delete(p)
                     .map(|()| format!("영구 라우트 {} 삭제됨", p.dest)),
             };
             self.finish(result);
@@ -1178,7 +1251,10 @@ impl App {
                 ui.heading(APP_TITLE);
                 ui.label(format!("버전 {}", env!("CARGO_PKG_VERSION")));
                 ui.add_space(6.0);
-                ui.label("Windows 라우팅 테이블을 조회하고 추가·편집·삭제하는 도구");
+                ui.label(format!(
+                    "{} 라우팅 테이블을 조회하고 추가·편집·삭제하는 도구",
+                    self.caps.os_name
+                ));
                 ui.add_space(14.0);
                 ui.separator();
                 // 로고 여백: 마크 높이의 1/4 이상 (브랜드 규칙). 최소 폭 140px.
