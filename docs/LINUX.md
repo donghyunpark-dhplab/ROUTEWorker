@@ -66,6 +66,19 @@ Windows 판의 화면과 규칙은 그대로 두고, 라우팅을 다루는 부�
 - 도우미가 하지 않는 것: 셸 실행, 파일 경로를 받는 일, 환경 변수에 기대는 일.
 - 도우미 쪽에서도 입력을 다시 검증한다.
 - 오류는 errno 와 짧은 문구로 돌려준다.
+- **구현된 규칙(2단계)**:
+  - 추가·교체는 언제나 `proto static`, unicast, TOS 0 이다.
+  - 교체는 `NLM_F_CREATE` 없이 보낸다. 도우미가 먼저 커널 표를 다시 읽어, 그 목적지·메트릭의 단일 경로 unicast 라우트가 정확히 하나일 때만 한다(없으면 ESRCH, 여럿이면 ENOTUNIQ).
+  - **삭제는 정확히 일치하는 main 테이블 unicast 라우트면 프로토콜과 상관없이 허용한다.** DHCP·커널 라우트도 지울 수 있다(Windows 판과 같음, 2026-11-29 메인 세션 결정).
+  - 삭제 형식은 세 가지다: 단일 경로, 다중 경로 전체(다음 홉 2~32개), nexthop 객체(`nhid`).
+  - 커널이 "아무거나"로 해석하는 값(IPv6 메트릭 0, 프로토콜 0)은 거부한다. 지우기 전에 정확히 일치하는 라우트가 있는지 확인한다.
+  - 한 줄은 4096 바이트, 한 번 실행에 명령 1024개까지다.
+  - pkexec 종료 코드 126 은 "인증 취소", 127 은 "권한을 얻지 못함" 이다.
+- 코드 배치: `src/platform/linux/{netlink,proto}.rs` 를 앱과 도우미(`src/bin/routeworker-helper.rs`)가 `#[path]` 로 함께 쓴다.
+- 시험 전용 환경 변수(일반 사용에서는 무시된다):
+  - `ROUTEWORKER_TEST_HELPER`: debug 빌드에서 root 일 때만 pkexec 없이 도우미를 바로 부른다.
+  - `ROUTEWORKER_CONTAINER_TESTS=1`: `/.dockerenv` 와 호스트 이름 `routeworker-test` 와 root 를 모두 만족할 때만 라우트를 바꾸는 시험을 켠다.
+- Windows 빌드에도 빈 `routeworker-helper.exe` 가 생긴다. Windows 릴리스 zip 에는 넣지 않는다.
 - 도우미가 없으면 Linux 판은 보기 전용으로 돈다. AppImage 이거나 설치되지 않은 경우다. 상단 안내 띠로 알린다.
 
 ## 6. 영구 라우트: NetworkManager
@@ -86,6 +99,14 @@ Windows 판의 화면과 규칙은 그대로 두고, 라우팅을 다루는 부�
     - 영구 추가는 프로필에 넣고 Reapply 한다. 그러면 NM 이 라우트를 설치하고 지키므로 netlink 로 따로 넣지 않는다.
 - **Ubuntu 의 저장 위치**: `Update2(TO_DISK)` 는 netplan 을 통해 `/etc/netplan/90-NM-<uuid>.yaml` 로 쓰인다. `/etc/NetworkManager/system-connections/` 가 아니다. 화면의 "저장 위치" 표시와 문서에 반영한다.
 - `Update2` 는 설정 전체를 바꾼다. 일부만 보내면 MissingSetting 이 난다. 그래서 기존 설정을 읽어 그대로 두고 `route-data` 만 고친다(구식 `routes` 키는 뺀다).
+- **추가 실측(3단계, NM 1.46 컨테이너)**:
+  - **외부 연결(Flags=15, NM 이 만들지 않고 넘겨받은 연결)을 `TO_DISK` 로 저장하면 NM 이 장치를 꺼 버린다**(링크 DOWN, 주소·라우트 삭제, unmanaged). 이어지는 Reapply 는 NotActive 로 실패한다. 그래서 외부 연결은 영구 저장을 거부한다. 실제 PC 에서는 docker0·br-* 같은 장치가 여기에 해당한다.
+  - `GetSettings` 는 구식 `routes`/`addresses` 키도 함께 돌려준다. 손대지 않은 주소 계열의 구식 `routes` 를 되돌려 보내면 NM 이 그것을 써서 `route-data` 속성(예: IPv6 `table=100`)이 사라진다. 그래서 두 주소 계열 모두에서 `routes` 를 빼고, `address-data` 가 있으면 `addresses` 도 뺀다.
+  - 메모리 전용(Unsaved) 연결이나 NM 이 자동으로 만든 연결을 저장해도 장치는 연결된 채로 남고, 플래그는 0 이 된다. DHCP 임대와 기본 라우트도 유지된다.
+  - Ubuntu 의 `Filename` 은 `/run/NetworkManager/system-connections/netplan-*.nmconnection` 을 가리킨다. 실제로 쓰이는 파일은 `/etc/netplan/90-NM-<uuid>.yaml` 이다. 저장 여부는 `Filename` 이 아니라 Unsaved 플래그로 판단한다.
+  - 영구 삭제는 Reapply 로 **활성 라우트도 함께 지운다.** Windows 의 "현재 활성 라우트는 유지" 와 다르므로 문구를 OS 별로 둔다.
+  - 권한 없는 사용자: Update2 는 `Settings.PermissionDenied`, Reapply 는 `network-control` 로 거부되고, NM 의 polkit 이 묻는다. 데스크톱에서 실제 인증 창은 소유자가 확인한다.
+  - 쓰기 호출은 polkit 암호 입력을 기다리느라 오래 걸릴 수 있다(최대 180초). 그러므로 화면 스레드가 아니라 작업 스레드에서 부른다.
 
 ## 7. 시험 (이 PC 의 실제 네트워크를 절대 바꾸지 않는다)
 
