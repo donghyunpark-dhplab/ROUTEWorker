@@ -207,7 +207,7 @@ Windows 판의 화면과 규칙은 그대로 두고, 라우팅을 다루는 부�
 
 ## 10. 단계
 
-진행: 1단계 479f33e, 2단계 4c8d0d2, 3단계 39ac519 (모두 컨테이너 시험 통과, 호스트 네트워크 불변).
+진행: 1단계 479f33e, 2단계 4c8d0d2, 3단계 39ac519, 4단계 13cd73e (모두 컨테이너 시험 통과, 호스트 네트워크 불변). 남은 것은 5단계 소유자 확인.
 
 1. **구조 정리**(Windows 동작 불변): Cargo 의존성 OS 구분, `model.rs` / `platform/` 분리, `RouteKind`·`PlatformCaps` 도입, Linux 는 빈 백엔드로 빌드만 된다. Windows 대상 clippy 로 회귀 확인.
 2. **Linux 지금 라우트**: netlink 읽기, 도우미와 polkit 정책, 화면 caps 분기, netns 시험.
