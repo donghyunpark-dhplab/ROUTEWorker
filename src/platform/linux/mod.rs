@@ -1,11 +1,12 @@
-//! Linux 백엔드 (docs/LINUX.md 4·5절, 10절 2단계).
+//! Linux 백엔드 (docs/LINUX.md 4·5·6절, 10절 2·3단계).
 //!
 //! - 읽기: netlink 덤프, 일반 권한 (`routes.rs`, `netlink.rs`).
 //! - 쓰기: 권한 도우미를 pkexec 로 띄워 한 줄 JSON 을 보낸다 (`helper_client.rs`, `proto.rs`,
 //!   `src/bin/routeworker-helper.rs`). 도우미가 없으면 보기 전용이다.
-//! - 영구 라우트(NetworkManager)는 3단계에서 `nm.rs` 로 들어온다. 지금은 목록이 비어 있다.
+//! - 영구 라우트: NetworkManager D-Bus (`nm.rs`, 6절, 3단계). 도우미를 거치지 않고 NM 자신의 polkit 이 묻는다.
 
 mod helper_client;
+pub mod nm;
 // 두 파일은 도우미와 함께 쓴다. 도우미 쪽 코드(명령 검증·라우트 변경)는 화면에서는 시험에서만 부른다.
 #[allow(dead_code)]
 mod netlink;
@@ -20,8 +21,12 @@ use std::net::IpAddr;
 
 use self::helper_client::error_text;
 use self::netlink::{RTN_UNICAST, TABLE_MAIN};
+use self::nm::{NmRoute, NmSnapshot};
 use self::proto::{Hop, Request};
-use super::{CommandStyle, EditMode, PlatformCaps, RouteHop, RouteNotes};
+use super::{
+    CommandStyle, EditMode, PersistentAddCheck, PersistentEntry, PersistentGroup, PersistentMode,
+    PlatformCaps, RouteHop, RouteNotes,
+};
 use crate::model::{Interface, PersistentRoute, Route, RouteSpec};
 
 /// 다중 경로 라우트의 nexthop 하나 (덤프 순서대로).
@@ -99,7 +104,8 @@ pub fn caps() -> PlatformCaps {
     PlatformCaps {
         os_name: "Linux",
         interface_metric: false,
-        persistent: false,
+        // NM 이 시스템 버스에 있을 때만 영구 기능을 보인다 (docs/LINUX.md 1·6절).
+        persistent: nm::available(),
         edit_mode: if helper_client::launch().is_some() {
             EditMode::Helper
         } else {
@@ -108,6 +114,9 @@ pub fn caps() -> PlatformCaps {
         command_style: CommandStyle::IpRoute,
         max_metric: u32::MAX,
         route_filters: true,
+        persistent_mode: PersistentMode::Profiles,
+        // pkexec 인증 창·NM polkit 을 기다리는 동안(최대 180초) 화면이 굳지 않게 한다 (docs/LINUX.md 6절).
+        background_writes: true,
     }
 }
 
@@ -420,16 +429,20 @@ pub fn route_command(route: &Route, name: &dyn Fn(u32) -> String) -> Option<Stri
     Some(cmd)
 }
 
-/// **3단계(NetworkManager) 자리**: 이 장치를 NM 이 관리하는지. `None` 은 "모름".
-/// 3단계에서 NM D-Bus(`GetDeviceByIpIface` → `Managed`)로 채운다 (docs/LINUX.md 6절).
-pub fn device_managed_by_nm(_if_index: u32) -> Option<bool> {
-    None
+/// 이 장치를 NM 이 관리하는지 (`state` 의 NM 스냅숏으로 판단한다. 화면이 매 프레임 묻기 때문에 D-Bus 를
+/// 부르지 않는다). NM 이 없거나 아직 읽지 않았거나 NM 이 모르는 장치면 `None`.
+pub fn device_managed_by_nm(state: &PersistentState, if_index: u32) -> Option<bool> {
+    state.snapshot.as_ref()?.managed(if_index)
 }
 
 /// "지금만" 추가할 때 폼에 보일 경고. NM 이 관리하는 장치면 NM 이 다시 적용·재연결할 때 그 라우트를 지운다
-/// (docs/LINUX.md 6절, 컨테이너 실측). 지금은 [`device_managed_by_nm`] 이 늘 `None` 이라 보이지 않는다.
-pub fn add_route_warning(spec: &RouteSpec) -> Option<String> {
-    (device_managed_by_nm(spec.if_index) == Some(true)).then(|| {
+/// (docs/LINUX.md 6절, 컨테이너 실측).
+pub fn add_route_warning(state: &PersistentState, spec: &RouteSpec) -> Option<String> {
+    managed_warning(device_managed_by_nm(state, spec.if_index))
+}
+
+fn managed_warning(managed: Option<bool>) -> Option<String> {
+    (managed == Some(true)).then(|| {
         "NetworkManager 가 관리하는 장치입니다. NM 이 다시 적용하거나 재연결할 때 이 라우트는 사라집니다 \
          — 영구로 저장하려면 영구 추가를 쓰세요."
             .to_owned()
@@ -437,23 +450,219 @@ pub fn add_route_warning(spec: &RouteSpec) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
-// 영구 라우트: 3단계(NetworkManager)
+// 영구 라우트: NetworkManager (docs/LINUX.md 6절, `nm.rs`)
 // ---------------------------------------------------------------------------
 
-fn not_implemented(what: &str) -> String {
-    format!("{what} 실패: Linux 판에서는 아직 구현되지 않았습니다.")
+/// 화면이 들고 있는 NM 상태. `snapshot` 이 `None` 이면 NM 이 없거나 아직 읽지 않았다.
+#[derive(Clone, Debug, Default)]
+pub struct PersistentState {
+    snapshot: Option<NmSnapshot>,
 }
 
+/// NM 의 장치·프로필을 읽는다 (D-Bus 를 여러 번 부른다. 화면은 작업 스레드에서 부른다).
+pub fn load_persistent_state() -> Result<PersistentState, String> {
+    Ok(PersistentState {
+        snapshot: Some(nm::snapshot()?),
+    })
+}
+
+/// NM 라우트 항목을 화면 모델로.
+fn entry_of(snap: &NmSnapshot, profile: &nm::NmProfile, route: &NmRoute) -> PersistentEntry {
+    PersistentEntry {
+        dest: route.dest,
+        prefix_len: route.prefix,
+        gateway: route.next_hop,
+        metric: route.metric,
+        table: route.table,
+        attrs: route.attrs.clone(),
+        group: profile.id.clone(),
+        group_id: profile.uuid.clone(),
+        id: nm::value_name(profile, route),
+        if_indexes: snap
+            .devices
+            .iter()
+            .filter(|d| d.active_profile.as_deref() == Some(profile.path.as_str()))
+            .filter_map(|d| d.ifindex)
+            .collect(),
+    }
+}
+
+/// 라우트가 있는 프로필을 묶음으로. 활성 프로필이 먼저, 그다음 이름순.
+pub fn persistent_groups(state: &PersistentState) -> Vec<PersistentGroup> {
+    let Some(snap) = &state.snapshot else {
+        return Vec::new();
+    };
+    let mut groups: Vec<PersistentGroup> = snap
+        .profiles
+        .iter()
+        .filter(|p| !p.routes.is_empty())
+        .map(|p| PersistentGroup {
+            name: p.id.clone(),
+            storage: p.storage.text(),
+            devices: p.active_on.clone(),
+            note: p.unsaved.then(|| {
+                "메모리 전용 연결입니다. 재부팅하면 이 라우트는 사라집니다 \
+                 (여기에 영구 추가하면 디스크에 새 프로필이 생깁니다)."
+                    .to_owned()
+            }),
+            locked: p.is_external().then(|| {
+                "NetworkManager 밖에서 설정된 장치의 외부 연결이라 바꿀 수 없습니다.".to_owned()
+            }),
+            entries: p.routes.iter().map(|r| entry_of(snap, p, r)).collect(),
+        })
+        .collect();
+    groups.sort_by(|a, b| {
+        a.devices
+            .is_empty()
+            .cmp(&b.devices.is_empty())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    groups
+}
+
+/// 폼의 "영구" 안내 (docs/LINUX.md 6절): 저장할 프로필, 새 파일이 생기는지, Reapply 의 부작용.
+pub fn persistent_add_check(state: &PersistentState, spec: &RouteSpec) -> PersistentAddCheck {
+    let Some(snap) = &state.snapshot else {
+        return PersistentAddCheck {
+            blocked: Some(
+                "NetworkManager 정보를 아직 읽지 못했습니다. 잠시 뒤 다시 시도하세요.".to_owned(),
+            ),
+            ..Default::default()
+        };
+    };
+    match snap.plan_add(spec.if_index) {
+        Err(reason) => PersistentAddCheck {
+            blocked: Some(reason),
+            ..Default::default()
+        },
+        Ok(plan) => {
+            let mut warnings = Vec::new();
+            if plan.creates_file {
+                warnings.push(format!(
+                    "메모리 전용 연결이라 저장하면 디스크에 새 프로필이 생깁니다: {}",
+                    plan.storage_after
+                ));
+            }
+            warnings.push(format!(
+                "저장한 뒤 {iface} 에 다시 적용(Reapply)합니다. 이때 {iface} 의 라우트 가운데 \
+                 프로필에 없는 것(지금만 추가한 라우트 등)은 지워집니다.",
+                iface = plan.iface
+            ));
+            PersistentAddCheck {
+                blocked: None,
+                // 새 파일이 생기면 그 위치는 위 경고에 있다.
+                target: Some(if plan.creates_file {
+                    format!("저장할 곳: NetworkManager 프로필 '{}'", plan.profile.id)
+                } else {
+                    format!(
+                        "저장 위치: NetworkManager 프로필 '{}' · {}",
+                        plan.profile.id, plan.storage_after
+                    )
+                }),
+                warnings,
+            }
+        }
+    }
+}
+
+/// NM 이 이 항목으로 설치한 커널 라우트인가. 메트릭·테이블을 생략한 항목은 연결의 기본값을 따르므로
+/// 메트릭은 보지 않고 테이블은 main 으로 본다.
+pub fn entry_matches(entry: &PersistentEntry, route: &Route) -> bool {
+    let raw = &route.raw;
+    let table = match entry.table {
+        None | Some(0) => TABLE_MAIN,
+        Some(t) => t,
+    };
+    raw.kind == RTN_UNICAST
+        && raw.hops.is_empty()
+        && raw.nhid.is_none()
+        && raw.table == table
+        && route.dest == entry.dest
+        && route.prefix_len == entry.prefix_len
+        && match entry.gateway {
+            Some(gw) => route.next_hop == gw,
+            None => route.is_on_link(),
+        }
+        && entry.if_indexes.contains(&route.if_index)
+        && entry.metric.is_none_or(|m| {
+            netlink::normalize_metric(entry.dest, m)
+                == netlink::normalize_metric(route.dest, route.metric)
+        })
+}
+
+fn spec_route(spec: &RouteSpec) -> NmRoute {
+    NmRoute::new(spec.dest, spec.prefix_len, spec.gateway, Some(spec.metric))
+}
+
+fn not_found() -> String {
+    "영구 라우트 삭제 실패: 항목을 NetworkManager 프로필에서 찾지 못했습니다 \
+     (그사이 바뀌었을 수 있습니다). 새로 고친 뒤 다시 시도하세요."
+        .to_owned()
+}
+
+/// 항목들을 프로필마다 한 번씩 지운다 (`Update2` + `Reapply`, Reapply 가 활성 라우트도 지운다).
+pub fn persistent_remove(entries: &[PersistentEntry]) -> Result<(), String> {
+    let snap = nm::snapshot()?;
+    let mut by_profile: Vec<(String, Vec<NmRoute>)> = Vec::new();
+    for entry in entries {
+        let (profile, route) = snap.resolve(&entry.id).ok_or_else(not_found)?;
+        match by_profile
+            .iter_mut()
+            .find(|(uuid, _)| *uuid == profile.uuid)
+        {
+            Some((_, routes)) => {
+                if !routes.contains(route) {
+                    routes.push(route.clone());
+                }
+            }
+            None => by_profile.push((profile.uuid.clone(), vec![route.clone()])),
+        }
+    }
+    for (uuid, routes) in by_profile {
+        nm::update_routes(&uuid, &routes, &[], false)?;
+    }
+    Ok(())
+}
+
+/// 항목 `old` 를 `spec` 으로 바꾼다. 같은 프로필이면 `Update2` 한 번, 장치(프로필)가 바뀌면 새 프로필에
+/// 먼저 넣고 성공했을 때만 옛 항목을 지운다.
+pub fn persistent_replace(old: &PersistentEntry, spec: &RouteSpec) -> Result<(), String> {
+    let snap = nm::snapshot()?;
+    let (profile, route) = snap.resolve(&old.id).ok_or_else(not_found)?;
+    let plan = snap
+        .plan_add(spec.if_index)
+        .map_err(|e| format!("영구 라우트 저장 실패: {e}"))?;
+    let new = spec_route(spec);
+    if plan.profile.uuid == profile.uuid {
+        nm::update_routes(&profile.uuid, std::slice::from_ref(route), &[new], true)?;
+    } else {
+        nm::update_routes(&plan.profile.uuid, &[], &[new], true)?;
+        nm::update_routes(&profile.uuid, std::slice::from_ref(route), &[], false)
+            .map_err(|e| format!("새 프로필에는 저장했지만 {e}"))?;
+    }
+    Ok(())
+}
+
+/// NM 프로필에 저장된 IPv4 + 게이트웨이 라우트 (공통 모델 모양). NM 이 없으면 빈 목록.
+/// 화면은 프로필 방식([`persistent_groups`])을 쓴다. 이 목록은 레지스트리 모양을 바라는 곳(시험)용이다.
 pub fn persistent_list() -> Result<Vec<PersistentRoute>, String> {
-    Ok(Vec::new())
+    if !nm::available() {
+        return Ok(Vec::new());
+    }
+    Ok(nm::snapshot()?.persistent_routes())
 }
 
-pub fn persistent_add(_spec: &RouteSpec) -> Result<(), String> {
-    Err(not_implemented("영구 라우트 저장"))
+/// 장치(`spec.if_index`)의 활성 NM 프로필에 저장하고 바로 적용한다(`Update2(TO_DISK)` + `Reapply`).
+/// 라우트는 NM 이 설치하므로 netlink 로 따로 넣지 않는다. 같은 대상/게이트웨이 항목이 있으면 교체한다.
+pub fn persistent_add(spec: &RouteSpec) -> Result<(), String> {
+    nm::add_route(spec.if_index, &spec_route(spec), true).map(|_| ())
 }
 
-pub fn persistent_delete(_entry: &PersistentRoute) -> Result<(), String> {
-    Err(not_implemented("영구 라우트 삭제"))
+/// 프로필에서 그 항목을 지우고 바로 적용한다. Windows 와 달리 Reapply 때 NM 이 활성 라우트도 지운다.
+pub fn persistent_delete(entry: &PersistentRoute) -> Result<(), String> {
+    let snapshot = nm::snapshot()?;
+    let (profile, route) = snapshot.resolve(&entry.value_name).ok_or_else(not_found)?;
+    nm::delete_route(&profile.uuid, route).map(|_| ())
 }
 
 // ---------------------------------------------------------------------------
@@ -462,7 +671,12 @@ pub fn persistent_delete(_entry: &PersistentRoute) -> Result<(), String> {
 
 /// 도우미가 있으면 편집할 수 있다 (실제 인증은 편집할 때 pkexec 가 묻는다).
 pub fn is_elevated() -> bool {
-    caps().edit_mode == EditMode::Helper
+    // `caps()` 는 NM 도 묻는다 (D-Bus). 여기서는 도우미만 본다.
+    helper_client::launch().is_some()
+}
+
+fn not_implemented(what: &str) -> String {
+    format!("{what} 실패: Linux 판에서는 지원하지 않습니다.")
 }
 
 /// Linux 는 화면을 다시 띄우지 않는다 (편집할 때 도우미가 pkexec 인증을 받는다).
@@ -769,11 +983,215 @@ mod tests {
         let n = route_notes(&l, &[]);
         assert_eq!(n.other_table.as_deref(), Some("local"));
         assert_eq!(n.link_down, Some(true));
-        // 3단계 전에는 NM 경고가 없다.
-        assert_eq!(device_managed_by_nm(3), None);
+        // NM 스냅숏이 없으면(NM 없음·아직 읽지 않음) NM 경고가 없다.
+        let empty = PersistentState::default();
+        assert_eq!(device_managed_by_nm(&empty, 3), None);
         assert_eq!(
-            add_route_warning(&spec("198.51.100.0", 24, None, 3, 0)),
+            add_route_warning(&empty, &spec("198.51.100.0", 24, None, 3, 0)),
             None
         );
+        assert!(
+            managed_warning(Some(true))
+                .unwrap()
+                .contains("NetworkManager")
+        );
+        assert_eq!(managed_warning(Some(false)), None);
+    }
+
+    /// 장치 rwp1(3, 저장된 netplan 프로필), enp1s0(4, 메모리 전용), docker0(5, 외부 연결), eth0(2, 비관리).
+    fn nm_state() -> PersistentState {
+        use self::nm::{NmDevice, NmProfile, ProfileStorage};
+        let dev = |iface: &str, ifindex: u32, managed: bool, active: Option<&str>| NmDevice {
+            path: format!("/d/{iface}"),
+            iface: iface.into(),
+            ifindex: Some(ifindex),
+            managed,
+            state: 100,
+            active_profile: active.map(Into::into),
+            available_profiles: vec![],
+        };
+        let profile = |path: &str, id: &str, flags: u32, storage, routes, on: &[&str]| NmProfile {
+            path: path.into(),
+            id: id.into(),
+            uuid: format!("uuid-{id}"),
+            kind: "dummy".into(),
+            flags,
+            unsaved: flags & nm::FLAG_UNSAVED != 0,
+            filename: String::new(),
+            storage,
+            routes,
+            active_on: on.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let v6 = NmRoute {
+            table: Some(100),
+            ..NmRoute::new(ip("fd00:1::"), 64, Some(ip("fd00::fe")), Some(0))
+        };
+        PersistentState {
+            snapshot: Some(NmSnapshot {
+                devices: vec![
+                    dev("eth0", 2, false, None),
+                    dev("rwp1", 3, true, Some("/p/a")),
+                    dev("enp1s0", 4, true, Some("/p/gen")),
+                    dev("docker0", 5, true, Some("/p/ext")),
+                ],
+                profiles: vec![
+                    profile(
+                        "/p/idle",
+                        "idle",
+                        0,
+                        ProfileStorage::File("/etc/NetworkManager/system-connections/idle".into()),
+                        vec![NmRoute::new(ip("10.9.0.0"), 16, None, None)],
+                        &[],
+                    ),
+                    profile(
+                        "/p/a",
+                        "a",
+                        0,
+                        ProfileStorage::Netplan {
+                            yaml: Some("/etc/netplan/90-NM-uuid-a.yaml".into()),
+                            generated: "/run/x".into(),
+                        },
+                        vec![
+                            NmRoute::new(ip("10.200.1.0"), 24, Some(ip("10.123.1.254")), None),
+                            NmRoute::new(ip("10.201.0.0"), 16, None, Some(12)),
+                            v6,
+                        ],
+                        &["rwp1"],
+                    ),
+                    profile(
+                        "/p/gen",
+                        "Wired connection 1",
+                        nm::FLAG_UNSAVED | nm::FLAG_NM_GENERATED,
+                        ProfileStorage::Memory,
+                        vec![],
+                        &["enp1s0"],
+                    ),
+                    profile(
+                        "/p/ext",
+                        "docker0",
+                        nm::FLAG_UNSAVED | nm::FLAG_EXTERNAL,
+                        ProfileStorage::Memory,
+                        vec![NmRoute::new(ip("172.17.0.0"), 16, None, Some(0))],
+                        &["docker0"],
+                    ),
+                ],
+                netplan_nm_yaml: true,
+            }),
+        }
+    }
+
+    #[test]
+    fn groups_from_snapshot() {
+        let state = nm_state();
+        let groups = persistent_groups(&state);
+        // 라우트 있는 프로필만, 활성 프로필 먼저 이름순, 그다음 비활성.
+        let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["a", "docker0", "idle"]);
+        let a = &groups[0];
+        assert_eq!(a.storage, "/etc/netplan/90-NM-uuid-a.yaml (netplan)");
+        assert_eq!(a.devices, ["rwp1"]);
+        assert!(a.note.is_none() && a.locked.is_none());
+        assert_eq!(a.entries.len(), 3);
+        assert_eq!(a.entries[0].if_indexes, [3]);
+        assert_eq!(a.entries[0].group_id, "uuid-a");
+        assert_eq!(a.entries[1].gateway, None);
+        assert_eq!(a.entries[2].table, Some(100));
+        // 식별자는 nm.rs 의 resolve 로 되돌아간다.
+        let snap = state.snapshot.as_ref().unwrap();
+        let (p, r) = snap.resolve(&a.entries[2].id).unwrap();
+        assert_eq!((p.uuid.as_str(), r.dest), ("uuid-a", ip("fd00:1::")));
+        assert!(groups[1].locked.as_deref().unwrap().contains("외부 연결"));
+        assert!(groups[1].note.as_deref().unwrap().contains("메모리 전용"));
+        assert!(groups[2].devices.is_empty());
+        assert!(groups[2].entries[0].if_indexes.is_empty());
+        assert!(persistent_groups(&PersistentState::default()).is_empty());
+        // 스냅숏으로 판단하는 NM 관리 여부.
+        assert_eq!(device_managed_by_nm(&state, 3), Some(true));
+        assert_eq!(device_managed_by_nm(&state, 2), Some(false));
+        assert_eq!(device_managed_by_nm(&state, 99), None);
+        assert!(add_route_warning(&state, &spec("198.51.100.0", 24, None, 3, 0)).is_some());
+        assert!(add_route_warning(&state, &spec("198.51.100.0", 24, None, 2, 0)).is_none());
+    }
+
+    #[test]
+    fn entries_match_kernel_routes() {
+        let groups = persistent_groups(&nm_state());
+        let e = &groups[0].entries;
+        // 메트릭 생략: 커널 메트릭은 무엇이든 (연결의 기본 메트릭).
+        assert!(entry_matches(
+            &e[0],
+            &route("10.200.1.0", 24, Some("10.123.1.254"), 3, 550)
+        ));
+        // 다른 장치·게이트웨이·프리픽스는 아니다.
+        assert!(!entry_matches(
+            &e[0],
+            &route("10.200.1.0", 24, Some("10.123.1.254"), 4, 550)
+        ));
+        assert!(!entry_matches(
+            &e[0],
+            &route("10.200.1.0", 24, Some("10.123.1.253"), 3, 550)
+        ));
+        assert!(!entry_matches(
+            &e[0],
+            &route("10.200.1.0", 25, Some("10.123.1.254"), 3, 550)
+        ));
+        // on-link 과 메트릭 지정.
+        assert!(entry_matches(&e[1], &route("10.201.0.0", 16, None, 3, 12)));
+        assert!(!entry_matches(&e[1], &route("10.201.0.0", 16, None, 3, 13)));
+        assert!(!entry_matches(
+            &e[1],
+            &route("10.201.0.0", 16, Some("10.123.1.1"), 3, 12)
+        ));
+        // IPv6 메트릭 0 은 커널의 1024, 테이블 100.
+        let mut v6 = route("fd00:1::", 64, Some("fd00::fe"), 3, 1024);
+        assert!(!entry_matches(&e[2], &v6), "main 테이블이면 아니다");
+        v6.raw.table = 100;
+        assert!(entry_matches(&e[2], &v6));
+        // 다른 테이블의 같은 라우트, blackhole 은 아니다.
+        let mut t = route("10.201.0.0", 16, None, 3, 12);
+        t.raw.table = 100;
+        assert!(!entry_matches(&e[1], &t));
+        let mut bh = route("10.201.0.0", 16, None, 3, 12);
+        bh.raw.kind = netlink::RTN_BLACKHOLE;
+        assert!(!entry_matches(&e[1], &bh));
+        // 비활성 프로필의 항목은 어떤 라우트와도 맞지 않는다.
+        assert!(!entry_matches(
+            &groups[2].entries[0],
+            &route("10.9.0.0", 16, None, 3, 0)
+        ));
+    }
+
+    #[test]
+    fn add_checks() {
+        let state = nm_state();
+        let check = |oif| persistent_add_check(&state, &spec("198.51.100.0", 24, None, oif, 5));
+        let saved = check(3);
+        assert_eq!(saved.blocked, None);
+        assert_eq!(
+            saved.target.as_deref(),
+            Some("저장 위치: NetworkManager 프로필 'a' · /etc/netplan/90-NM-uuid-a.yaml (netplan)")
+        );
+        assert_eq!(saved.warnings.len(), 1);
+        assert!(saved.warnings[0].contains("Reapply") && saved.warnings[0].contains("rwp1"));
+        let unsaved = check(4);
+        assert_eq!(unsaved.blocked, None);
+        assert_eq!(
+            unsaved.warnings[0],
+            "메모리 전용 연결이라 저장하면 디스크에 새 프로필이 생깁니다: \
+             /etc/netplan/90-NM-uuid-Wired connection 1.yaml (netplan, 예상)"
+        );
+        assert!(unsaved.warnings[1].contains("Reapply"));
+        assert_eq!(
+            unsaved.target.as_deref(),
+            Some("저장할 곳: NetworkManager 프로필 'Wired connection 1'")
+        );
+        assert!(check(2).blocked.unwrap().contains("관리하지 않는"));
+        assert!(check(5).blocked.unwrap().contains("외부 연결"));
+        assert!(check(99).blocked.unwrap().contains("모르는"));
+        let none = persistent_add_check(
+            &PersistentState::default(),
+            &spec("10.0.0.0", 8, None, 3, 1),
+        );
+        assert!(none.blocked.unwrap().contains("아직 읽지 못했습니다"));
     }
 }
