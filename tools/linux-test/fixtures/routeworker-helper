@@ -1,0 +1,4 @@
+#!/bin/sh
+# 시험용 가짜 도우미: 누구로, 어떤 환경에서 실행됐는지와 표준 입력 한 줄을 돌려준다.
+echo "helper: uid=$(id -u) euid=$(id -u) pkexec_uid=${PKEXEC_UID:-none} argv0=$0 args=$#"
+read -r line && echo "helper: got stdin: $line"
