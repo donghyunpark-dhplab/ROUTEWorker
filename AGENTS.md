@@ -34,6 +34,8 @@ cargo test               # 단위 테스트 + 읽기 전용 스모크 테스트 
 | `src/selection.rs` | 다중 선택 상태 (클릭 / Ctrl+클릭 / Shift+클릭 규칙) + 테스트 |
 | `src/elevate.rs` | 관리자 권한 확인, UAC 재실행 |
 | `tools/capture.ps1` | 앱 창 캡처 + 합성 클릭 (UI 확인용, 아래 참고) |
+| `src/icons.rs`, `src/lucide.gen.rs` | UI 아이콘: lucide 아이콘 글꼴 등록과 그리기 도우미, 생성된 아이콘 표 |
+| `tools/gen-icon-font.mjs` | `assets/lucide-subset.ttf`(쓰는 글리프만)·`lucide.gen.rs`·`assets/LICENSE-lucide.txt` 생성 (Node, npm 의존 없음). `--check`, `--check --source <lucide-static 1.82.0 패키지>` |
 
 ## 설계 결정 (바꾸기 전에 이유 확인)
 
@@ -181,6 +183,15 @@ cargo test               # 단위 테스트 + 읽기 전용 스모크 테스트 
   링크 로컬 주소라서. 1400px 폭을 위해 창 크기·`elevated`·폼 열기를 임시 코드로 바꿨다가 원복함.
   **주의: 원복할 때 `git checkout -- 파일`을 쓰지 말 것** — 커밋 안 한 진짜 변경까지 지워진다. 임시 줄만 지운다.
 
+### 2026-11-29 (UI 아이콘을 lucide 로, Ubuntu PC 세션)
+
+- 소유자 결정(DHPLab 제품 UI 아이콘 규칙, 2026-11-29): 기호(이모지/유니코드)는 PC 의 글꼴에 따라 모양이 달라지므로 쓰지 않습니다. 아이콘은 lucide 한 세트, 선 굵기 2, 글자 색을 따르며(상태 표시만 `COLOR_*`), 아이콘만 있는 버튼에는 툴팁을 답니다. 크기는 역할마다 하나로, 글자 옆 14px 입니다.
+- 바꾼 것: ⟳ ➕ ✏ 🗑 📋 🔍 ⚠ 🛡 ✔ ✖ ⬆ ⬇ 를 lucide `refresh-cw` `plus` `pencil` `trash` `copy` `search` `triangle-alert` `shield` `circle-check`/`check` `circle-x` `arrow-up`/`arrow-down` 로 바꿨습니다. 글자 라벨은 그대로 두고 앞에 아이콘을 붙였습니다.
+- 글꼴: lucide-static 1.82.0 의 부분 집합(13개, 4,784 바이트). 원본 sha256 을 생성기에 고정했습니다. BLEWorker egui 와 같은 방식입니다.
+- 라이선스: lucide LICENSE(ISC, Feather 유래 부분 MIT)를 `assets/LICENSE-lucide.txt` 에 원문 그대로 두고, README 라이선스 절에 한 줄을 넣었습니다. **다음 릴리스 zip 에 `assets/LICENSE-lucide.txt` 도 넣어야 합니다**(exe + LICENSE + README + LICENSE-lucide).
+- 검사(Ubuntu, Windows 대상): `cargo clippy --all-targets --target x86_64-pc-windows-msvc -D warnings` 통과(`build.rs` 의 rc 는 시험용 대체 스크립트로 우회). 생성기 `--check`/`--check --source` 통과. 테스트는 이 PC 에 link.exe 가 없어 컴파일 확인까지만 했습니다. `cargo fmt` 로 기존 미정렬 두 곳도 정리됐습니다.
+- **Windows 에서 확인할 것**: 아이콘이 네모로 나오지 않는지(글꼴 등록), 한글 정상, 버튼·메뉴·상태 줄의 아이콘과 글자 정렬, 정렬 화살표, 검색 안내 문구의 아이콘, 비활성 버튼의 흐림, UAC 방패 버튼.
+
 ### 2026-11-22 (v0.2.1: 아이콘, 정보 화면)
 
 - 사용자 요청: 로고·아이콘 변경과 About 추가. 디자인은 DHPLab 세션이 준비 — 후보 3개 중 사용자가 **A(fork)** 선택.
@@ -226,6 +237,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\capture.ps1 `
 - ~~실제 키보드로 Ctrl/Shift+클릭, Delete, Ctrl+A, Esc 동작 확인~~ — 사용자 확인 완료 (2026-11-15).
 - ~~관리자 권한에서 단일/다중/일괄 삭제~~ — 사용자 확인 완료 (2026-11-15).
 - ~~관리자 권한에서 라우트 추가 → 편집~~ — 사용자 확인 완료 (2026-11-15).
+- **lucide 아이콘 화면 확인(Windows)**: 2026-11-29 세션 기록의 확인 목록. 다음 릴리스 zip 에 `assets/LICENSE-lucide.txt` 포함.
 - 영구 라우트 저장/삭제와 재부팅 후 적용 여부 확인
   (테스트용 대상은 문서용 대역 `198.51.100.0/24` 권장).
 - ~~사용자의 첫 요청 문장이 끝나지 않았으므로 추가 요구 사항 확인~~ — 사용자가 "내 요구는 거의 완벽하게

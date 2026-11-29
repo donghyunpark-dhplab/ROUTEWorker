@@ -7,6 +7,7 @@ use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
 use crate::elevate;
+use crate::icons::{self, Icon};
 use crate::persist::{self, PersistentRoute};
 use crate::route::{self, Interface, Route, RouteKey, RouteSpec};
 use crate::selection::Selection;
@@ -186,7 +187,8 @@ fn load_png_texture(ctx: &egui::Context, name: &str, png: &[u8]) -> egui::Textur
 }
 
 impl App {
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        icons::install(&cc.egui_ctx);
         let mut app = Self {
             elevated: elevate::is_elevated(),
             routes: Vec::new(),
@@ -425,7 +427,11 @@ impl App {
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if ui.button("⟳ 새로 고침").on_hover_text("F5").clicked() {
+            if ui
+                .button((icons::rich(Icon::RefreshCw), "새로 고침"))
+                .on_hover_text("F5")
+                .clicked()
+            {
                 self.refresh();
                 self.status = Some((true, "새로 고침 완료".to_owned()));
             }
@@ -433,7 +439,10 @@ impl App {
 
             let hint = "관리자 권한이 필요합니다";
             if ui
-                .add_enabled(self.elevated, egui::Button::new("➕ 추가"))
+                .add_enabled(
+                    self.elevated,
+                    egui::Button::new((icons::rich(Icon::Plus), "추가")),
+                )
                 .on_disabled_hover_text(hint)
                 .clicked()
             {
@@ -443,7 +452,7 @@ impl App {
             if ui
                 .add_enabled(
                     self.elevated && selected.len() == 1,
-                    egui::Button::new("✏ 편집"),
+                    egui::Button::new((icons::rich(Icon::Pencil), "편집")),
                 )
                 .on_disabled_hover_text(if self.elevated {
                     "라우트를 하나만 선택하세요"
@@ -456,14 +465,14 @@ impl App {
                 self.open_edit(r);
             }
             let delete_label = if selected.len() > 1 {
-                format!("🗑 삭제 ({})", selected.len())
+                format!("삭제 ({})", selected.len())
             } else {
-                "🗑 삭제".to_owned()
+                "삭제".to_owned()
             };
             if ui
                 .add_enabled(
                     self.elevated && !selected.is_empty(),
-                    egui::Button::new(delete_label),
+                    egui::Button::new((icons::rich(Icon::Trash), delete_label)),
                 )
                 .on_hover_text("Delete")
                 .on_disabled_hover_text(if self.elevated {
@@ -485,7 +494,11 @@ impl App {
             );
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("정보").on_hover_text("RouteWorker 정보").clicked() {
+                if ui
+                    .button("정보")
+                    .on_hover_text("RouteWorker 정보")
+                    .clicked()
+                {
                     self.about_open = true;
                 }
                 ui.separator();
@@ -502,7 +515,7 @@ impl App {
                 ui.separator();
                 ui.add(
                     egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("🔍 검색 (주소, 인터페이스)")
+                        .hint_text((icons::rich(Icon::Search), "검색 (주소, 인터페이스)"))
                         .desired_width(220.0),
                 );
                 ui.separator();
@@ -516,11 +529,16 @@ impl App {
 
         if !self.elevated {
             ui.horizontal(|ui| {
-                ui.colored_label(
+                icons::label(
+                    ui,
+                    Icon::TriangleAlert,
                     COLOR_WARN,
-                    "⚠ 읽기 전용 모드 — 라우트를 추가/편집/삭제하려면 관리자 권한이 필요합니다.",
+                    "읽기 전용 모드 — 라우트를 추가/편집/삭제하려면 관리자 권한이 필요합니다.",
                 );
-                if ui.button("🛡 관리자 권한으로 다시 시작").clicked() {
+                if ui
+                    .button((icons::rich(Icon::Shield), "관리자 권한으로 다시 시작"))
+                    .clicked()
+                {
                     match elevate::relaunch_as_admin() {
                         Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
                         Err(e) => self.status = Some((false, e)),
@@ -534,8 +552,8 @@ impl App {
     fn status_bar(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             match &self.status {
-                Some((true, msg)) => ui.colored_label(COLOR_OK, format!("✔ {msg}")),
-                Some((false, msg)) => ui.colored_label(COLOR_ERR, format!("✖ {msg}")),
+                Some((true, msg)) => icons::label(ui, Icon::CircleCheck, COLOR_OK, msg),
+                Some((false, msg)) => icons::label(ui, Icon::CircleX, COLOR_ERR, msg),
                 None => ui.weak("준비"),
             };
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -610,15 +628,19 @@ impl App {
     }
 
     fn header_cell(&mut self, ui: &mut egui::Ui, label: &str, column: SortColumn) {
-        let text = if self.sort == column {
-            format!("{label} {}", if self.sort_ascending { "⬆" } else { "⬇" })
+        // 정렬 방향: 위/아래 화살표. 정렬 중인 열에만 붙는다.
+        let text = egui::RichText::new(label).strong();
+        let button = if self.sort == column {
+            let arrow = if self.sort_ascending {
+                Icon::ArrowUp
+            } else {
+                Icon::ArrowDown
+            };
+            egui::Button::new((text, icons::rich(arrow).strong()))
         } else {
-            label.to_owned()
+            egui::Button::new(text)
         };
-        if ui
-            .add(egui::Button::new(egui::RichText::new(text).strong()).frame(false))
-            .clicked()
-        {
+        if ui.add(button.frame(false)).clicked() {
             if self.sort == column {
                 self.sort_ascending = !self.sort_ascending;
             } else {
@@ -721,7 +743,7 @@ impl App {
                     });
                     row.col(|ui| {
                         if self.persistent_entry(r).is_some() {
-                            ui.colored_label(COLOR_OK, "✔ 영구");
+                            icons::label(ui, Icon::Check, COLOR_OK, "영구");
                         }
                     });
 
@@ -747,19 +769,25 @@ impl App {
                             1
                         };
                         if ui
-                            .add_enabled(elevated && count == 1, egui::Button::new("✏ 편집"))
+                            .add_enabled(
+                                elevated && count == 1,
+                                egui::Button::new((icons::rich(Icon::Pencil), "편집")),
+                            )
                             .clicked()
                         {
                             action = Some(RowAction::Edit(r.clone()));
                             ui.close();
                         }
                         let delete_label = if count > 1 {
-                            format!("🗑 선택한 {count}개 삭제")
+                            format!("선택한 {count}개 삭제")
                         } else {
-                            "🗑 삭제".to_owned()
+                            "삭제".to_owned()
                         };
                         if ui
-                            .add_enabled(elevated, egui::Button::new(delete_label))
+                            .add_enabled(
+                                elevated,
+                                egui::Button::new((icons::rich(Icon::Trash), delete_label)),
+                            )
                             .clicked()
                         {
                             action = Some(RowAction::DeleteSelected);
@@ -767,11 +795,11 @@ impl App {
                         }
                         ui.separator();
                         let copy_label = if count > 1 {
-                            format!("📋 선택한 {count}개를 명령으로 복사")
+                            format!("선택한 {count}개를 명령으로 복사")
                         } else {
-                            "📋 명령으로 복사".to_owned()
+                            "명령으로 복사".to_owned()
                         };
-                        if ui.button(copy_label).clicked() {
+                        if ui.button((icons::rich(Icon::Copy), copy_label)).clicked() {
                             action = Some(RowAction::CopySelected);
                             ui.close();
                         }
@@ -878,7 +906,10 @@ impl App {
                     });
                     row.col(|ui| {
                         if ui
-                            .add_enabled(elevated, egui::Button::new("🗑 삭제"))
+                            .add_enabled(
+                                elevated,
+                                egui::Button::new((icons::rich(Icon::Trash), "삭제")),
+                            )
                             .on_disabled_hover_text("관리자 권한이 필요합니다")
                             .clicked()
                         {
@@ -993,7 +1024,7 @@ impl App {
                 Err(_) => {}
             }
             if let Some(error) = &form.error {
-                ui.colored_label(COLOR_ERR, format!("✖ {error}"));
+                icons::label(ui, Icon::CircleX, COLOR_ERR, error);
             }
 
             ui.add_space(10.0);
@@ -1071,18 +1102,22 @@ impl App {
                     }
                     if routes.iter().any(Route::is_default) {
                         ui.add_space(6.0);
-                        ui.colored_label(
+                        icons::label(
+                            ui,
+                            Icon::TriangleAlert,
                             COLOR_WARN,
-                            "⚠ 기본 경로가 포함되어 있습니다. 삭제하면 외부 네트워크 연결이 끊길 수 있습니다.",
+                            "기본 경로가 포함되어 있습니다. 삭제하면 외부 네트워크 연결이 끊길 수 있습니다.",
                         );
                     }
                     let automatic = routes.iter().filter(|r| !r.is_static()).count();
                     if automatic > 0 {
                         ui.add_space(6.0);
-                        ui.colored_label(
+                        icons::label(
+                            ui,
+                            Icon::TriangleAlert,
                             COLOR_WARN,
                             format!(
-                                "⚠ 시스템이 자동으로 만든 라우트 {automatic}개가 포함되어 있습니다. \
+                                "시스템이 자동으로 만든 라우트 {automatic}개가 포함되어 있습니다. \
                                  삭제해도 다시 생길 수 있습니다."
                             ),
                         );
@@ -1150,7 +1185,10 @@ impl App {
                 ui.add_space(14.0);
                 let w = 180.0;
                 let [lw, lh] = logo.size();
-                ui.add(egui::Image::new((logo.id(), egui::vec2(w, w * lh as f32 / lw as f32))));
+                ui.add(egui::Image::new((
+                    logo.id(),
+                    egui::vec2(w, w * lh as f32 / lw as f32),
+                )));
                 ui.add_space(14.0);
                 ui.label(PUBLISHER);
                 ui.weak(COPYRIGHT);
