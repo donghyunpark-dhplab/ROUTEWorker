@@ -1,19 +1,24 @@
-// 릴리스 빌드에서는 콘솔 창을 띄우지 않는다.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// 릴리스 빌드에서는 콘솔 창을 띄우지 않는다 (Windows).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
-mod elevate;
 mod icons;
-mod persist;
-mod route;
+mod model;
+mod platform;
 mod selection;
 
 use eframe::egui;
 
+/// Linux(Wayland/X11)의 앱 id. `.desktop` 파일 이름과 같아야 창에 아이콘이 붙는다.
+#[cfg(target_os = "linux")]
+const APP_ID: &str = "com.dhplab.routeworker";
+
 fn main() -> eframe::Result {
+    let viewport = egui::ViewportBuilder::default().with_title(app::APP_TITLE);
+    #[cfg(target_os = "linux")]
+    let viewport = viewport.with_app_id(APP_ID);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(app::APP_TITLE)
+        viewport: viewport
             .with_icon(
                 eframe::icon_data::from_png_bytes(app::APP_ICON_PNG)
                     .expect("내장 아이콘 PNG가 올바르지 않음"),

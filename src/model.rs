@@ -1,34 +1,53 @@
-//! Windows IP Helper API 래퍼: 라우팅 테이블 조회/추가/수정/삭제.
+//! OS 와 무관한 라우트 모델: 라우트·인터페이스·키·종류, 주소 파서와 검증 (순수 함수) + 테스트.
 //!
-//! `route.exe` 출력을 파싱하지 않고 `GetIpForwardTable2` 계열 API를 직접 호출한다.
-//! 메트릭 주의: API의 `Metric`은 "라우트 메트릭"이고, `route print`에 보이는 값은
-//! 여기에 인터페이스 메트릭을 더한 값이다.
+//! OS 별 원본 데이터는 [`platform::RawRoute`], 키의 OS 별 부분은 [`platform::KeyPart`] 로만 들고 있다.
 
-use std::ffi::c_void;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use windows::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_NOT_FOUND,
-    ERROR_OBJECT_ALREADY_EXISTS, WIN32_ERROR,
-};
-use windows::Win32::NetworkManagement::IpHelper::{
-    ConvertInterfaceLuidToAlias, CreateIpForwardEntry2, DeleteIpForwardEntry2, FreeMibTable,
-    GetIpForwardTable2, GetIpInterfaceTable, GetUnicastIpAddressTable, InitializeIpForwardEntry,
-    MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW, MIB_IPINTERFACE_TABLE,
-    MIB_UNICASTIPADDRESS_ROW, MIB_UNICASTIPADDRESS_TABLE, SetIpForwardEntry2,
-};
-use windows::Win32::NetworkManagement::Ndis::NET_LUID_LH;
-use windows::Win32::Networking::WinSock::{
-    AF_INET, AF_INET6, AF_UNSPEC, MIB_IPPROTO_NETMGMT, SOCKADDR_INET,
-};
+use crate::platform;
 
-/// 라우트를 식별하는 키 (대상 프리픽스 + 다음 홉 + 인터페이스).
+/// 라우트를 식별하는 키 (대상 프리픽스 + 다음 홉 + 인터페이스 + OS 별 부분).
+///
+/// Windows 는 OS 별 부분이 비어 있다 (메트릭은 키가 아니다). Linux 는 메트릭과 테이블이 키의 일부다
+/// (같은 대상·게이트웨이·장치에 메트릭만 다른 라우트가 함께 있을 수 있다).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RouteKey {
     pub dest: IpAddr,
     pub prefix_len: u8,
     pub next_hop: IpAddr,
     pub if_index: u32,
+    pub platform: platform::KeyPart,
+}
+
+/// 라우트가 어디서 왔는지. 백엔드가 OS 의 값(Windows: 프로토콜·origin)을 여기로 바꾼다.
+// 1단계의 Linux 빈 백엔드는 라우트를 만들지 않는다. 2단계(netlink)에서 이 허용을 뺀다.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteKind {
+    /// 라우터 광고 (IPv6 RA).
+    RouterAdvert,
+    Dhcp,
+    /// OS 가 스스로 만든 라우트 (Windows: local).
+    System,
+    /// 사용자가 수동으로 추가한 정적 라우트.
+    Static,
+    /// ICMP 리디렉트.
+    Icmp,
+    /// 그 밖의 값. OS 의 원래 프로토콜 번호를 함께 보인다.
+    Other(i32),
+}
+
+impl RouteKind {
+    pub fn text(self) -> String {
+        match self {
+            RouteKind::RouterAdvert => "RA".to_owned(),
+            RouteKind::Dhcp => "DHCP".to_owned(),
+            RouteKind::System => "시스템".to_owned(),
+            RouteKind::Static => "정적".to_owned(),
+            RouteKind::Icmp => "ICMP".to_owned(),
+            RouteKind::Other(p) => format!("기타({p})"),
+        }
+    }
 }
 
 /// 활성 라우팅 테이블의 한 항목.
@@ -39,12 +58,11 @@ pub struct Route {
     /// 다음 홉. on-link 라우트는 `0.0.0.0` / `::`.
     pub next_hop: IpAddr,
     pub if_index: u32,
-    /// 라우트 메트릭 (인터페이스 메트릭 미포함).
+    /// 라우트 메트릭 (Windows: 인터페이스 메트릭 미포함).
     pub metric: u32,
-    pub protocol: i32,
-    pub origin: i32,
-    /// 수정/삭제 시 그대로 API에 돌려주기 위한 원본 행.
-    raw: MIB_IPFORWARD_ROW2,
+    pub kind: RouteKind,
+    /// 수정/삭제 시 백엔드가 그대로 OS 에 돌려주기 위한 원본.
+    pub(crate) raw: platform::RawRoute,
 }
 
 impl Route {
@@ -54,6 +72,7 @@ impl Route {
             prefix_len: self.prefix_len,
             next_hop: self.next_hop,
             if_index: self.if_index,
+            platform: platform::route_key_part(self),
         }
     }
 
@@ -71,7 +90,7 @@ impl Route {
 
     /// 사용자가 수동으로 추가한 정적 라우트인지 (`kind_text`의 "정적"과 같은 조건).
     pub fn is_static(&self) -> bool {
-        self.origin != 2 && self.origin != 3 && self.protocol == 3
+        self.kind == RouteKind::Static
     }
 
     /// `10.0.0.0/8` 형식.
@@ -89,14 +108,7 @@ impl Route {
 
     /// 라우트가 어디서 왔는지 (정적/시스템/DHCP/RA ...).
     pub fn kind_text(&self) -> String {
-        match (self.origin, self.protocol) {
-            (3, _) => "RA".to_owned(),
-            (2, _) | (_, 19) => "DHCP".to_owned(),
-            (_, 2) => "시스템".to_owned(),
-            (_, 3) => "정적".to_owned(),
-            (_, 4) => "ICMP".to_owned(),
-            (_, p) => format!("기타({p})"),
-        }
+        self.kind.text()
     }
 }
 
@@ -105,6 +117,7 @@ impl Route {
 pub struct Interface {
     pub index: u32,
     pub alias: String,
+    /// 인터페이스 메트릭 (Windows 만 있다. Linux 는 `None`).
     pub metric_v4: Option<u32>,
     pub metric_v6: Option<u32>,
     pub connected: bool,
@@ -158,202 +171,32 @@ impl RouteSpec {
             prefix_len: self.prefix_len,
             next_hop: self.next_hop(),
             if_index: self.if_index,
+            platform: platform::spec_key_part(self),
         }
     }
 }
 
-// ---------------------------------------------------------------------------
-// 조회
-// ---------------------------------------------------------------------------
+/// 영구(재부팅 후에도 유지되는) IPv4 라우트 항목.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersistentRoute {
+    pub dest: Ipv4Addr,
+    pub mask: Ipv4Addr,
+    pub gateway: Ipv4Addr,
+    /// 음수는 "기본값" (Windows 레지스트리의 -1).
+    pub metric: i32,
+    /// 백엔드가 삭제할 때 쓰는 식별자 (Windows: 레지스트리 값 이름 원문).
+    pub value_name: String,
+}
 
-/// `FreeMibTable`로 해제해야 하는 테이블 포인터의 RAII 가드.
-struct MibTable<T>(*mut T);
-
-impl<T> Drop for MibTable<T> {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe { FreeMibTable(self.0 as *const c_void) };
-        }
+impl PersistentRoute {
+    pub fn matches(&self, dest: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr) -> bool {
+        self.dest == dest && self.mask == mask && self.gateway == gateway
     }
-}
-
-/// 활성 라우팅 테이블 전체(IPv4 + IPv6)를 읽는다.
-pub fn list_routes() -> Result<Vec<Route>, String> {
-    let mut table = MibTable::<MIB_IPFORWARD_TABLE2>(std::ptr::null_mut());
-    check(
-        unsafe { GetIpForwardTable2(AF_UNSPEC, &mut table.0) },
-        "라우팅 테이블 조회",
-    )?;
-
-    // SAFETY: 성공 시 table.0은 NumEntries개의 행이 뒤따르는 유효한 테이블을 가리킨다.
-    let rows = unsafe {
-        let first = std::ptr::addr_of!((*table.0).Table) as *const MIB_IPFORWARD_ROW2;
-        std::slice::from_raw_parts(first, (*table.0).NumEntries as usize)
-    };
-
-    Ok(rows
-        .iter()
-        .filter_map(|row| {
-            let dest = sockaddr_to_ip(&row.DestinationPrefix.Prefix)?;
-            let next_hop = sockaddr_to_ip(&row.NextHop).unwrap_or(unspecified_like(dest));
-            Some(Route {
-                dest,
-                prefix_len: row.DestinationPrefix.PrefixLength,
-                next_hop,
-                if_index: row.InterfaceIndex,
-                metric: row.Metric,
-                protocol: row.Protocol.0,
-                origin: row.Origin.0,
-                raw: *row,
-            })
-        })
-        .collect())
-}
-
-/// 인터페이스 목록 (별칭, 메트릭, 주소 포함).
-pub fn list_interfaces() -> Result<Vec<Interface>, String> {
-    let mut out: Vec<Interface> = Vec::new();
-
-    {
-        let mut table = MibTable::<MIB_IPINTERFACE_TABLE>(std::ptr::null_mut());
-        check(
-            unsafe { GetIpInterfaceTable(AF_UNSPEC, &mut table.0) },
-            "인터페이스 조회",
-        )?;
-        // SAFETY: 위와 동일.
-        let rows = unsafe {
-            let first = std::ptr::addr_of!((*table.0).Table) as *const MIB_IPINTERFACE_ROW;
-            std::slice::from_raw_parts(first, (*table.0).NumEntries as usize)
-        };
-
-        for row in rows {
-            let pos = match out.iter().position(|i| i.index == row.InterfaceIndex) {
-                Some(pos) => pos,
-                None => {
-                    out.push(Interface {
-                        index: row.InterfaceIndex,
-                        alias: interface_alias(&row.InterfaceLuid)
-                            .unwrap_or_else(|| format!("인터페이스 {}", row.InterfaceIndex)),
-                        ..Default::default()
-                    });
-                    out.len() - 1
-                }
-            };
-            let iface = &mut out[pos];
-            if row.Family == AF_INET {
-                iface.metric_v4 = Some(row.Metric);
-            } else if row.Family == AF_INET6 {
-                iface.metric_v6 = Some(row.Metric);
-            }
-            iface.connected |= row.Connected;
-        }
-    }
-
-    {
-        let mut table = MibTable::<MIB_UNICASTIPADDRESS_TABLE>(std::ptr::null_mut());
-        check(
-            unsafe { GetUnicastIpAddressTable(AF_UNSPEC, &mut table.0) },
-            "주소 조회",
-        )?;
-        // SAFETY: 위와 동일.
-        let rows = unsafe {
-            let first = std::ptr::addr_of!((*table.0).Table) as *const MIB_UNICASTIPADDRESS_ROW;
-            std::slice::from_raw_parts(first, (*table.0).NumEntries as usize)
-        };
-        for row in rows {
-            if let (Some(ip), Some(iface)) = (
-                sockaddr_to_ip(&row.Address),
-                out.iter_mut().find(|i| i.index == row.InterfaceIndex),
-            ) {
-                iface.addrs.push((ip, row.OnLinkPrefixLength));
-            }
-        }
-    }
-
-    out.sort_by_key(|i| i.index);
-    Ok(out)
-}
-
-fn interface_alias(luid: &NET_LUID_LH) -> Option<String> {
-    let mut buf = [0u16; 257];
-    let rc = unsafe { ConvertInterfaceLuidToAlias(luid, &mut buf) };
-    if rc.is_err() {
-        return None;
-    }
-    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    Some(String::from_utf16_lossy(&buf[..len]))
-}
-
-// ---------------------------------------------------------------------------
-// 변경
-// ---------------------------------------------------------------------------
-
-/// 활성 라우팅 테이블에 라우트를 추가한다 (재부팅 시 사라짐).
-pub fn add_route(spec: &RouteSpec) -> Result<(), String> {
-    let mut row = MIB_IPFORWARD_ROW2::default();
-    unsafe { InitializeIpForwardEntry(&mut row) };
-    row.InterfaceIndex = spec.if_index;
-    row.DestinationPrefix.Prefix = SOCKADDR_INET::from(SocketAddr::new(spec.dest, 0));
-    row.DestinationPrefix.PrefixLength = spec.prefix_len;
-    row.NextHop = SOCKADDR_INET::from(SocketAddr::new(spec.next_hop(), 0));
-    row.Metric = spec.metric;
-    row.Protocol = MIB_IPPROTO_NETMGMT;
-    check(unsafe { CreateIpForwardEntry2(&row) }, "라우트 추가")
-}
-
-/// 활성 라우팅 테이블에서 라우트를 삭제한다.
-pub fn delete_route(route: &Route) -> Result<(), String> {
-    check(unsafe { DeleteIpForwardEntry2(&route.raw) }, "라우트 삭제")
-}
-
-/// 기존 라우트의 메트릭만 바꾼다 (대상/게이트웨이/인터페이스는 그대로).
-pub fn set_metric(route: &Route, metric: u32) -> Result<(), String> {
-    let mut row = route.raw;
-    row.Metric = metric;
-    check(unsafe { SetIpForwardEntry2(&row) }, "메트릭 변경")
-}
-
-fn check(rc: WIN32_ERROR, what: &str) -> Result<(), String> {
-    if rc.is_ok() {
-        return Ok(());
-    }
-    let hint = if rc == ERROR_ACCESS_DENIED {
-        "관리자 권한이 필요합니다.".to_owned()
-    } else if rc == ERROR_OBJECT_ALREADY_EXISTS {
-        "같은 라우트가 이미 존재합니다.".to_owned()
-    } else if rc == ERROR_NOT_FOUND || rc == ERROR_FILE_NOT_FOUND {
-        "해당 라우트(또는 인터페이스)를 찾을 수 없습니다.".to_owned()
-    } else if rc == ERROR_INVALID_PARAMETER {
-        "매개 변수가 올바르지 않습니다. 대상/게이트웨이/인터페이스 조합을 확인하세요.".to_owned()
-    } else {
-        windows::core::Error::from(rc.to_hresult()).message()
-    };
-    Err(format!("{what} 실패: {hint} (오류 {})", rc.0))
 }
 
 // ---------------------------------------------------------------------------
 // 주소 유틸리티 (순수 함수)
 // ---------------------------------------------------------------------------
-
-fn sockaddr_to_ip(sa: &SOCKADDR_INET) -> Option<IpAddr> {
-    // SAFETY: si_family로 어느 union 멤버가 유효한지 판별한다.
-    unsafe {
-        if sa.si_family == AF_INET {
-            Some(IpAddr::V4(Ipv4Addr::from(sa.Ipv4.sin_addr)))
-        } else if sa.si_family == AF_INET6 {
-            Some(IpAddr::V6(Ipv6Addr::from(sa.Ipv6.sin6_addr)))
-        } else {
-            None
-        }
-    }
-}
-
-fn unspecified_like(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-        IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-    }
-}
 
 pub fn prefix_to_mask_v4(prefix_len: u8) -> Ipv4Addr {
     let bits = match prefix_len {
@@ -564,23 +407,14 @@ mod tests {
         assert_eq!(pick_interface(v4("8.8.8.8"), &list), None);
     }
 
-    /// 실제 시스템 라우팅 테이블을 읽는 스모크 테스트 (읽기 전용, 관리자 권한 불필요).
     #[test]
-    fn reads_live_routing_table() {
-        let routes = list_routes().expect("list_routes");
-        let loopback = routes
-            .iter()
-            .find(|r| r.dest == v4("127.0.0.0") && r.prefix_len == 8)
-            .expect("127.0.0.0/8 라우트가 있어야 함");
-        assert!(loopback.is_on_link());
-
-        let interfaces = list_interfaces().expect("list_interfaces");
-        let lo = interfaces
-            .iter()
-            .find(|i| i.index == loopback.if_index)
-            .expect("루프백 인터페이스");
-        assert!(lo.addrs.iter().any(|(a, _)| *a == v4("127.0.0.1")));
-        assert!(lo.metric_v4.is_some());
-        assert!(!lo.alias.is_empty());
+    fn route_kind_texts() {
+        // Windows 판의 "유형" 열 문구. 바꾸면 Windows 화면이 바뀐다.
+        assert_eq!(RouteKind::RouterAdvert.text(), "RA");
+        assert_eq!(RouteKind::Dhcp.text(), "DHCP");
+        assert_eq!(RouteKind::System.text(), "시스템");
+        assert_eq!(RouteKind::Static.text(), "정적");
+        assert_eq!(RouteKind::Icmp.text(), "ICMP");
+        assert_eq!(RouteKind::Other(13).text(), "기타(13)");
     }
 }
