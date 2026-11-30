@@ -1,6 +1,6 @@
 [package]
 name = "routeworker"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 # .deb 의 짧은 설명(Description 첫 줄)으로도 쓰인다.
 description = "View and edit the network routing table"

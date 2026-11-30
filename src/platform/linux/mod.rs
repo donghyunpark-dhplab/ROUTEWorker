@@ -358,8 +358,14 @@ pub fn edit_route(old: &Route, spec: &RouteSpec) -> Result<(), String> {
         EditPlan::Replace => helper_call("라우트 변경", &replace_request(spec)),
         EditPlan::AddThenDelete => helper_client::batch(|| {
             add_route(spec)?;
-            helper_call("라우트 삭제", &delete_request(old_now))
-                .map_err(|e| format!("새 라우트는 추가했지만 기존 라우트를 지우지 못했습니다: {e}"))
+            helper_call("라우트 삭제", &delete_request(old_now)).map_err(|e| {
+                if super::is_auth_canceled(&e) {
+                    "새 라우트는 추가했지만, 인증을 취소해 기존 라우트는 지우지 않았습니다."
+                        .to_owned()
+                } else {
+                    format!("새 라우트는 추가했지만 기존 라우트를 지우지 못했습니다: {e}")
+                }
+            })
         }),
     }
 }

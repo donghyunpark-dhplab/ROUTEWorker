@@ -239,16 +239,49 @@ fn registry_entry<'a>(list: &'a [PersistentRoute], r: &Route) -> Option<&'a Pers
 }
 
 /// 여러 라우트 삭제 결과를 한 문구로 ("N개 삭제, M개 실패").
+/// 인증 취소(Linux)로 못 지운 것은 실패가 아니라 "바꾸지 않았다"고 따로 알린다 (실패 문구는 `failures` 에서 뺀다).
 fn delete_summary(
     deleted: usize,
-    mut failures: Vec<String>,
+    failures: Vec<String>,
     last_ok: String,
 ) -> Result<String, String> {
-    match (deleted, failures.len()) {
-        (1, 0) => Ok(last_ok),
-        (n, 0) => Ok(format!("라우트 {n}개 삭제됨")),
-        (0, 1) => Err(failures.remove(0)),
-        (n, f) => Err(format!("{n}개 삭제, {f}개 실패 — {}", failures[0])),
+    let (canceled, mut failures): (Vec<String>, Vec<String>) = failures
+        .into_iter()
+        .partition(|f| platform::is_auth_canceled(f));
+    match (deleted, failures.len(), canceled.len()) {
+        (1, 0, 0) => Ok(last_ok),
+        (n, 0, 0) => Ok(format!("라우트 {n}개 삭제됨")),
+        (0, 1, 0) => Err(failures.remove(0)),
+        // 전부 취소: 취소 문구 그대로 (한 개든 여러 개든 같은 뜻).
+        (0, 0, _) => Err(canceled[0].clone()),
+        (n, 0, c) => Err(format!(
+            "라우트 {n}개는 삭제했습니다. 인증을 취소해 나머지 {c}개는 바꾸지 않았습니다."
+        )),
+        (n, f, 0) => Err(format!("{n}개 삭제, {f}개 실패 — {}", failures[0])),
+        (n, f, c) => Err(format!(
+            "{n}개 삭제, {f}개 실패 — {} (인증 취소로 {c}개는 바꾸지 않음)",
+            failures[0]
+        )),
+    }
+}
+
+/// 삭제 실패 한 줄: "{대상}: {이유}". 인증 취소는 대상 접두어 없이 취소 문구 그대로 둔다
+/// (모아서 [`delete_summary`] 가 한 문구로 만든다).
+fn failure_line(route: &Route, error: String) -> String {
+    if platform::is_auth_canceled(&error) {
+        error
+    } else {
+        format!("{}: {error}", route.dest_text())
+    }
+}
+
+/// 일부를 이미 적용한 뒤의 실패 문구: `"{done} {error}"`. 실패가 인증 취소면 오류 대신
+/// `"{done_cancel}"` (적용한 것과 바꾸지 않은 것을 함께 알리는 문장)을 쓴다.
+fn after_partial(done: &str, error: &str, done_cancel: &str) -> String {
+    if platform::is_auth_canceled(error) {
+        done_cancel.to_owned()
+    } else {
+        format!("{done} {error}")
     }
 }
 
@@ -350,14 +383,25 @@ fn profiles_apply(
         (Some(entry), false) => {
             // 프로필에서 지우면 NM 이 옛 라우트를 지운다. 그 뒤에 "지금만" 라우트를 넣는다.
             platform::persistent_remove(std::slice::from_ref(&entry))?;
-            platform::add_route(spec).map_err(|e| format!("영구 항목은 지웠지만 {e}"))?;
+            platform::add_route(spec).map_err(|e| {
+                after_partial(
+                    "영구 항목은 지웠지만",
+                    &e,
+                    "영구 항목은 지웠지만, 인증을 취소해 지금 쓸 라우트는 추가하지 않았습니다.",
+                )
+            })?;
         }
         (None, true) => {
             platform::persistent_add(spec)?;
             // 같은 장치의 옛 라우트는 Reapply 가 이미 지웠을 수 있다. 남아 있으면 정확히 지운다.
             if old.key() != spec.key() && still_present(&old) {
                 platform::delete_route(&old).map_err(|e| {
-                    format!("영구 라우트는 저장했지만 기존 라우트를 지우지 못했습니다: {e}")
+                    if platform::is_auth_canceled(&e) {
+                        "영구 라우트는 저장했지만, 인증을 취소해 기존 라우트는 지우지 않았습니다."
+                            .to_owned()
+                    } else {
+                        format!("영구 라우트는 저장했지만 기존 라우트를 지우지 못했습니다: {e}")
+                    }
                 })?;
             }
         }
@@ -379,7 +423,7 @@ fn profiles_delete(items: &[(Route, Option<PersistentEntry>)]) -> Result<String,
                     deleted += 1;
                     last_ok = format!("라우트 {} 삭제됨", r.dest_text());
                 }
-                Err(e) => failures.push(format!("{}: {e}", r.dest_text())),
+                Err(e) => failures.push(failure_line(r, e)),
             }
         }
     });
@@ -403,7 +447,7 @@ fn profiles_delete(items: &[(Route, Option<PersistentEntry>)]) -> Result<String,
                 deleted += routes.len();
                 last_ok = format!("라우트 {} 삭제됨", routes[0].dest_text());
             }
-            Err(e) => failures.extend(routes.iter().map(|r| format!("{}: {e}", r.dest_text()))),
+            Err(e) => failures.extend(routes.iter().map(|r| failure_line(r, e.clone()))),
         }
     }
     delete_summary(deleted, failures, last_ok)
@@ -1127,6 +1171,10 @@ impl App {
                     ui.label(self.busy_text().unwrap_or_default())
                 }
                 Some((true, msg)) => icons::label(ui, Icon::CircleCheck, COLOR_OK, msg),
+                // 인증 취소는 사용자가 한 일이므로 오류가 아닌 안내(경고색)로 보인다.
+                Some((false, msg)) if platform::is_auth_canceled(msg) => {
+                    icons::label(ui, Icon::TriangleAlert, COLOR_WARN, msg)
+                }
                 Some((false, msg)) => icons::label(ui, Icon::CircleX, COLOR_ERR, msg),
                 None => ui.weak("준비"),
             };
@@ -1845,7 +1893,11 @@ impl App {
                 Err(_) => {}
             }
             if let Some(error) = &form.error {
-                icons::label(ui, Icon::CircleX, COLOR_ERR, error);
+                if platform::is_auth_canceled(error) {
+                    icons::label(ui, Icon::TriangleAlert, COLOR_WARN, error);
+                } else {
+                    icons::label(ui, Icon::CircleX, COLOR_ERR, error);
+                }
             }
 
             ui.add_space(10.0);
@@ -2214,6 +2266,51 @@ mod tests {
         assert_eq!(
             delete_summary(2, vec!["a: e".into(), "b: f".into()], String::new()),
             Err("2개 삭제, 2개 실패 — a: e".into())
+        );
+    }
+
+    /// 인증 취소: 한 개든 여러 개든 같은 안내, 일부가 이미 지워졌으면 그 사실도 알린다. 다른 실패는 그대로.
+    #[test]
+    fn delete_summary_auth_canceled() {
+        let c = || "인증을 취소해 라우트를 바꾸지 않았습니다.".to_owned();
+        assert_eq!(delete_summary(0, vec![c()], String::new()), Err(c()));
+        assert_eq!(
+            delete_summary(0, vec![c(), c(), c()], String::new()),
+            Err(c())
+        );
+        assert_eq!(
+            delete_summary(2, vec![c(), c()], String::new()),
+            Err("라우트 2개는 삭제했습니다. 인증을 취소해 나머지 2개는 바꾸지 않았습니다.".into())
+        );
+        assert_eq!(
+            delete_summary(1, vec!["a: e".into(), c()], String::new()),
+            Err("1개 삭제, 1개 실패 — a: e (인증 취소로 1개는 바꾸지 않음)".into())
+        );
+        for msg in [
+            delete_summary(0, vec![c()], String::new()).unwrap_err(),
+            delete_summary(2, vec![c()], String::new()).unwrap_err(),
+        ] {
+            assert!(platform::is_auth_canceled(&msg), "{msg}");
+        }
+        // 실패 문구는 안내로 보이지 않는다.
+        let failed = delete_summary(1, vec!["a: e".into(), c()], String::new()).unwrap_err();
+        assert!(!failed.contains("인증을 취소해"), "{failed}");
+        assert!(!platform::is_auth_canceled(&failed));
+    }
+
+    #[test]
+    fn partial_failure_texts() {
+        assert_eq!(
+            after_partial("영구 항목은 지웠지만", "x 실패", "취소 안내"),
+            "영구 항목은 지웠지만 x 실패"
+        );
+        assert_eq!(
+            after_partial(
+                "영구 항목은 지웠지만",
+                "인증을 취소해 라우트를 바꾸지 않았습니다.",
+                "취소 안내"
+            ),
+            "취소 안내"
         );
     }
 
