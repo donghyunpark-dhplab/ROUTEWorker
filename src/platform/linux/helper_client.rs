@@ -113,9 +113,15 @@ pub fn launch() -> Option<Launch> {
 pub enum HelperError {
     /// 도우미가 명령을 거부하거나 커널이 실패를 돌려줌.
     Errno { errno: i32, message: String },
-    /// 도우미를 띄우지 못했거나 응답 없이 끝남 (인증 취소·거부 등). 화면에 그대로 보일 문구.
+    /// 도우미를 띄우지 못했거나 응답 없이 끝남 (인증 거부·도우미 없음 등). 화면에 그대로 보일 문구.
     Launch(String),
+    /// 사용자가 인증 창을 닫았다 (pkexec 종료 코드 126). 오류가 아니라 사용자가 한 일이다.
+    Canceled,
 }
+
+/// 인증을 취소했을 때 화면에 보일 문구 ("{작업} 실패:" 접두어 없이). 화면(`app.rs`)은 이 문구의 표지
+/// ([`crate::platform::is_auth_canceled`])를 보고 오류가 아닌 안내로 보인다.
+pub const CANCELED_TEXT: &str = "인증을 취소해 라우트를 바꾸지 않았습니다.";
 
 /// 도우미 한 번 실행.
 pub struct Session {
@@ -123,7 +129,7 @@ pub struct Session {
     stdin: Option<ChildStdin>,
     stdout: BufReader<ChildStdout>,
     /// 응답 없이 끝난 뒤의 오류 (다시 보내지 않는다).
-    dead: Option<String>,
+    dead: Option<HelperError>,
 }
 
 impl Session {
@@ -160,7 +166,7 @@ impl Session {
     /// 명령 하나를 보내고 응답 한 줄을 받는다.
     pub fn call(&mut self, request: &Request) -> Result<(), HelperError> {
         if let Some(reason) = &self.dead {
-            return Err(HelperError::Launch(reason.clone()));
+            return Err(reason.clone());
         }
         let line = serde_json::to_string(request)
             .map_err(|e| HelperError::Launch(format!("명령을 만들지 못했습니다: {e}")))?;
@@ -180,7 +186,7 @@ impl Session {
             // 응답 없이 끝났다: pkexec 가 인증을 받지 못했거나 도우미가 죽었다.
             let reason = self.exit_reason();
             self.dead = Some(reason.clone());
-            return Err(HelperError::Launch(reason));
+            return Err(reason);
         }
         let response: Response = serde_json::from_str(reply.trim_end()).map_err(|e| {
             HelperError::Launch(format!("편집 도우미의 응답을 해석하지 못했습니다: {e}"))
@@ -195,8 +201,8 @@ impl Session {
         }
     }
 
-    /// 표준 입력을 닫고 끝날 때까지 기다린 뒤, 끝난 이유를 문구로 만든다.
-    fn exit_reason(&mut self) -> String {
+    /// 표준 입력을 닫고 끝날 때까지 기다린 뒤, 끝난 이유를 오류로 만든다.
+    fn exit_reason(&mut self) -> HelperError {
         self.stdin = None;
         let status = self.child.wait();
         let mut stderr = String::new();
@@ -211,12 +217,14 @@ impl Session {
         };
         match status.ok().and_then(|s| s.code()) {
             // pkexec(1): 126 = 인증 창을 닫음, 127 = 인증 실패·권한 없음·에이전트 없음.
-            Some(126) => format!("인증이 취소되었습니다.{detail}"),
-            Some(127) => format!(
+            Some(126) => HelperError::Canceled,
+            Some(127) => HelperError::Launch(format!(
                 "권한을 얻지 못했습니다. 인증에 실패했거나 인증 에이전트를 찾지 못했습니다.{detail}"
-            ),
-            Some(code) => format!("편집 도우미가 응답 없이 끝났습니다 (종료 코드 {code}).{detail}"),
-            None => format!("편집 도우미가 응답 없이 끝났습니다.{detail}"),
+            )),
+            Some(code) => HelperError::Launch(format!(
+                "편집 도우미가 응답 없이 끝났습니다 (종료 코드 {code}).{detail}"
+            )),
+            None => HelperError::Launch(format!("편집 도우미가 응답 없이 끝났습니다.{detail}")),
         }
     }
 }
@@ -326,6 +334,7 @@ pub fn errno_hint(errno: i32, message: &str) -> String {
 }
 
 /// 도우미 오류 → "{작업} 실패: {안내} (오류 N)" (Windows 판 문구 모양과 같다).
+/// 인증 취소는 실패가 아니므로 접두어 없이 [`CANCELED_TEXT`] 만 돌려준다.
 pub fn error_text(what: &str, error: &HelperError) -> String {
     match error {
         HelperError::Errno { errno, message } => {
@@ -335,6 +344,7 @@ pub fn error_text(what: &str, error: &HelperError) -> String {
             )
         }
         HelperError::Launch(reason) => format!("{what} 실패: {reason}"),
+        HelperError::Canceled => CANCELED_TEXT.to_owned(),
     }
 }
 
@@ -356,13 +366,60 @@ mod tests {
         assert!(error_text("라우트 추가", &e(101)).contains("서브넷 밖"));
         assert!(error_text("라우트 추가", &e(1)).contains("권한이 없습니다"));
         assert!(error_text("라우트 추가", &e(22)).contains("(x)"));
-        assert_eq!(
-            error_text(
-                "라우트 추가",
-                &HelperError::Launch("인증이 취소되었습니다.".to_owned())
-            ),
-            "라우트 추가 실패: 인증이 취소되었습니다."
+        // 인증 취소: "실패" 접두어도 pkexec 원문도 없이 안내 문구만 (추가·삭제·변경 모두 같다).
+        for what in ["라우트 추가", "라우트 삭제", "라우트 변경"] {
+            assert_eq!(
+                error_text(what, &HelperError::Canceled),
+                "인증을 취소해 라우트를 바꾸지 않았습니다."
+            );
+        }
+        assert!(crate::platform::is_auth_canceled(CANCELED_TEXT));
+        // 권한 없음(127)·그 밖의 오류는 그대로 실패로 보인다.
+        let denied = error_text(
+            "라우트 추가",
+            &HelperError::Launch("권한을 얻지 못했습니다.".to_owned()),
         );
+        assert_eq!(denied, "라우트 추가 실패: 권한을 얻지 못했습니다.");
+        assert!(!crate::platform::is_auth_canceled(&denied));
+    }
+
+    /// pkexec 종료 코드 126 은 취소, 127 은 권한 없음으로 구분한다 (가짜 pkexec 대신 종료 코드만 내는 스크립트).
+    #[test]
+    fn pkexec_exit_codes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rw-pkexec-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |code: i32| {
+            let script = dir.join(format!("exit{code}.sh"));
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\necho 'Error executing command as another user: x' >&2\nexit {code}\n"
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut s = Session::start(&Launch::Direct(script)).expect("start");
+            let req = Request::Add {
+                dest: "198.51.100.0".parse().unwrap(),
+                prefix: 24,
+                gateway: None,
+                ifindex: 1,
+                metric: 1,
+                table: 254,
+            };
+            let first = s.call(&req).unwrap_err();
+            // 두 번째 명령도 같은 오류 (배치 안에서 인증 창이 다시 뜨지 않는다).
+            assert_eq!(s.call(&req).unwrap_err(), first);
+            first
+        };
+        assert_eq!(run(126), HelperError::Canceled);
+        let denied = run(127);
+        assert!(
+            matches!(&denied, HelperError::Launch(m) if m.contains("권한을 얻지 못했습니다")),
+            "{denied:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// AppImage 판정: 런타임의 `APPIMAGE` 변수, 또는 AppDir 모양(옆에 `AppRun`)이면 보기 전용.

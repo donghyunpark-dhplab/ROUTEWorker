@@ -20,6 +20,12 @@ use self::linux as imp;
 #[cfg(not(any(windows, target_os = "linux")))]
 compile_error!("RouteWorker 는 Windows 와 Linux 만 지원합니다.");
 
+/// 이 문구가 사용자가 인증 창을 닫아 라우트를 바꾸지 않았다는 안내인지 (Linux 의 pkexec 취소). 화면은 이런
+/// 문구를 오류(빨강)가 아닌 안내(경고색)로 보인다. Windows 백엔드는 이 표지를 만들지 않으므로 항상 `false`.
+pub fn is_auth_canceled(message: &str) -> bool {
+    message.contains("인증을 취소해")
+}
+
 /// [`crate::model::RouteKey`] 의 OS 별 부분. Windows: 비어 있음, Linux: 메트릭과 테이블.
 pub use imp::KeyPart;
 /// 영구 라우트 저장소를 한 번 읽은 상태 (Linux: NM 스냅숏, Windows: 비어 있음). 화면이 들고 있다가
