@@ -203,7 +203,7 @@ Windows 판의 화면과 규칙은 그대로 두고, 라우팅을 다루는 부�
 - .deb 의존성: Depends `libfontconfig1`, Recommends `fonts-noto-cjk`.
 - 렌더러: Linux 판은 glow(크기·호환). Windows 판의 렌더러는 바꾸지 않는다.
 - **구현된 모양(4단계)**:
-  - `installer/build-linux.sh`(인자 없으면 .deb + AppImage, `--deb` 면 .deb 만) → `dist/`. 두 바이너리 모두 glibc 2.35 이하 요구를 검사하고,
+  - `installer/build-linux.sh`(인자 없으면 .deb + AppImage, `--deb` 면 .deb 만) → `dist/RouteWorker-<버전>-linux-x64.deb`, `dist/RouteWorker-<버전>-linux-x64.AppImage`. 두 바이너리 모두 glibc 2.35 이하 요구를 검사하고,
     `HELPER_PATH` 와 정책의 `exec.path` 가 같은지, .deb 안의 도우미가 root 소유 0755 인지 확인한다.
   - .deb: `/usr/bin/routeworker`, `/usr/lib/routeworker/routeworker-helper`, `/usr/share/polkit-1/actions/com.dhplab.routeworker.policy`,
     `com.dhplab.routeworker.desktop`·`.metainfo.xml`, hicolor 아이콘(256 PNG, SVG), `/usr/share/doc/routeworker/`(copyright, LICENSE,
