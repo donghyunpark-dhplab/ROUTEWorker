@@ -2,7 +2,7 @@
 # RouteWorker Linux 배포 파일 만들기 (Ubuntu/Debian x86_64 에서 실행, docs/LINUX.md 9절)
 #   사용법:  bash installer/build-linux.sh          # .deb + AppImage
 #            bash installer/build-linux.sh --deb    # .deb 만
-#   결과:    dist/routeworker_<버전>-1_amd64.deb, dist/RouteWorker-<버전>-x86_64.AppImage
+#   결과:    dist/RouteWorker-<버전>-linux-x64.deb, dist/RouteWorker-<버전>-linux-x64.AppImage
 #
 # 지원 범위: glibc 2.35 이상 (Ubuntu 22.04+, Debian 12+).
 #   빌드 PC의 glibc가 더 새것이어도 zig(cargo-zigbuild)로 glibc 2.35 기준으로 링크한다 (PDFWorker 와 같은 방식).
@@ -29,8 +29,8 @@ BIN="$OUT/routeworker"
 HELPER="$OUT/routeworker-helper"
 
 VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
-DEB="dist/routeworker_${VERSION}-1_amd64.deb"
-APPIMAGE="dist/RouteWorker-$VERSION-x86_64.AppImage"
+DEB="dist/RouteWorker-${VERSION}-linux-x64.deb"
+APPIMAGE="dist/RouteWorker-${VERSION}-linux-x64.AppImage"
 echo "== RouteWorker $VERSION (glibc $GLIBC_MIN 이상 대상)"
 
 # 도우미 경로가 세 곳(앱 코드, polkit 정책, .deb)에서 같은지 먼저 본다. 다르면 pkexec 가 정책을 찾지 못한다.
@@ -85,8 +85,8 @@ cp LICENSE assets/LICENSE-lucide.txt dist/licenses/
 
 echo "== .deb 만들기"
 # --target 을 주면 cargo-deb 가 assets 의 target/release/ 경로를 target/<triple>/release/ 로 바꿔 읽음
-rm -f dist/routeworker_*.deb
-cargo deb --no-build --target "$TRIPLE" --output dist/
+rm -f dist/RouteWorker-*-linux-x64.deb dist/routeworker_*.deb
+cargo deb --no-build --target "$TRIPLE" --output "$DEB"
 ls -1 dist/*.deb
 dpkg-deb -f "$DEB" Depends
 # 도우미가 정책과 같은 경로에 root 소유(0/0) 0755 로 들어갔는지

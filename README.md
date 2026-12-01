@@ -32,14 +32,14 @@ Windows 라우팅 테이블을 GUI로 조회하고 추가·편집·삭제하는 
 Linux 판은 같은 화면으로 커널 라우팅 테이블(netlink)을 다룹니다. 설계는 [docs/LINUX.md](docs/LINUX.md)에 있습니다.
 
 - 지원 범위: x86_64, glibc 2.35 이상 (Ubuntu 22.04+, Debian 12+).
-- 설치 (.deb): `sudo apt install ./routeworker_<버전>-1_amd64.deb`
+- 설치 (.deb): `sudo apt install ./RouteWorker-<버전>-linux-x64.deb`
   - 앱(`/usr/bin/routeworker`), 편집 도우미(`/usr/lib/routeworker/routeworker-helper`), polkit 정책이 함께 설치됩니다.
   - 조회는 일반 권한으로 하고, 라우트를 추가·편집·삭제할 때 pkexec 인증 창이 뜹니다
     (관리자 인증, 한 번 인증하면 약 5분 유지).
   - 지우기: `sudo apt remove routeworker`
 - NetworkManager가 있으면 "영구 라우트" 탭에서 연결 프로필에 저장된 라우트를 보고 추가·삭제합니다.
   NetworkManager는 필수가 아니며(패키지는 Suggests로만 둡니다), 없으면 영구 기능을 숨깁니다.
-- AppImage(`RouteWorker-<버전>-x86_64.AppImage`)는 **보기 전용**입니다. 도우미가 들어 있지 않고,
+- AppImage(`RouteWorker-<버전>-linux-x64.AppImage`)는 **보기 전용**입니다. 도우미가 들어 있지 않고,
   .deb가 설치된 PC에서 실행해도 라우트를 바꾸지 않습니다. 편집하려면 .deb를 설치하세요.
   FUSE가 없으면 `--appimage-extract-and-run`을 붙여 실행합니다.
 - 한글 화면에는 한글 글꼴이 필요합니다 (.deb는 `fonts-noto-cjk`를 권장 패키지로 설치합니다).
@@ -56,7 +56,7 @@ cargo test               # 관리자 권한 불필요
 Linux 배포 파일(.deb, AppImage)은 Ubuntu/Debian x86_64 PC에서 만듭니다. 필요한 도구는 스크립트 머리말에 적혀 있습니다.
 
 ```bash
-bash installer/build-linux.sh          # dist/routeworker_<버전>-1_amd64.deb + dist/RouteWorker-<버전>-x86_64.AppImage
+bash installer/build-linux.sh          # dist/RouteWorker-<버전>-linux-x64.deb + dist/RouteWorker-<버전>-linux-x64.AppImage
 bash installer/build-linux.sh --deb    # .deb 만
 ```
 

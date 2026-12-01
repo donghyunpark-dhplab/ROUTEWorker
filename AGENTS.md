@@ -48,6 +48,12 @@ cargo test               # 단위 테스트 + 읽기 전용 스모크 테스트 
 | `packaging/linux/AppRun` | AppImage 진입점 (보기 전용 판: 도우미·정책 없음, 앱이 AppImage 실행을 알아보고 편집을 끈다) |
 
 - **Windows 릴리스 zip 에는 `routeworker-helper.exe` 를 넣지 않는다.** Linux 전용 도우미의 빈 껍데기라 Windows 빌드에도 생길 뿐이다.
+- **릴리스 파일 이름 규칙** (2026-12-01 소유자 결정, 모든 제품 공통 `RouteWorker-<버전>-<os>-x64[-setup].<확장자>`): 버전 앞에 `v` 없음, 아키텍처는 항상 `x64`.
+  - `RouteWorker-<버전>-windows-x64.exe` (단일 휴대용 exe, 예전 첨부 이름 `RouteWorker.exe`)
+  - `RouteWorker-<버전>-windows-x64.zip` (exe + LICENSE + README + LICENSE-lucide, 예전 `RouteWorker-v<버전>-windows-x64.zip`)
+  - `RouteWorker-<버전>-linux-x64.deb` (`installer/build-linux.sh` 가 이 이름으로 만든다. 안의 패키지 이름은 `routeworker` 그대로)
+  - `RouteWorker-<버전>-linux-x64.AppImage`
+  - v0.3.0 GitHub 릴리스 첨부는 같은 날 위 이름으로 바꿨다 (내용은 그대로). zip 안의 exe 이름 `RouteWorker.exe` 와 `build.rs` 의 `OriginalFilename` 은 프로그램 자체 파일 이름이라 바꾸지 않는다.
 
 ## 설계 결정 (바꾸기 전에 이유 확인)
 
