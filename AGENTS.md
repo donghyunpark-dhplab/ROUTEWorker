@@ -210,6 +210,14 @@ cargo test               # 단위 테스트 + 읽기 전용 스모크 테스트 
 - 검사(Ubuntu, Windows 대상): `cargo clippy --all-targets --target x86_64-pc-windows-msvc -D warnings` 통과(`build.rs` 의 rc 는 시험용 대체 스크립트로 우회). 생성기 `--check`/`--check --source` 통과. 테스트는 이 PC 에 link.exe 가 없어 컴파일 확인까지만 했습니다. `cargo fmt` 로 기존 미정렬 두 곳도 정리됐습니다.
 - **Windows 에서 확인할 것**: 아이콘이 네모로 나오지 않는지(글꼴 등록), 한글 정상, 버튼·메뉴·상태 줄의 아이콘과 글자 정렬, 정렬 화살표, 검색 안내 문구의 아이콘, 비활성 버튼의 흐림, UAC 방패 버튼.
 
+### 2026-11-30 ~ 12-02 (v0.3.0 Windows 확인, 릴리스 파일 이름, Ubuntu PC 세션)
+
+- v0.3.0 Windows 판(2026-11-30, Windows 의 RouteWorker 세션): 태그 v0.3.0 에서 test·clippy·release 빌드, 소유자와 화면 확인. lucide 아이콘(새로 고침, 추가, 편집, 삭제, 검색, 경고, 방패), 일반 권한의 읽기 전용 배너, "관리자 권한으로 다시 시작" 모두 정상. zip 에는 `RouteWorker.exe`, `LICENSE`, `README.md`, `LICENSE-lucide.txt` (helper 없음).
+- Windows 세션 정리(2026-11-30): Windows PC 의 개인 저장소 넷(BLEWorker, PDFWorker, TERMWorker, RouteWorker)은 이제 세션 하나("[Win]PersonalWorker", 클론 `C:\Users\pdh00\PersoanlWorker\RouteWorker`)가 맡는다. 예전 "RouteWorker"·"BLEWorker" Windows 세션은 소유자 판단으로 닫는다.
+- 홈페이지 그림용 임시 브랜치 `site-assets-2026-11-30`: DHPLab 세션이 Linux 그림 4장을 받아 간 뒤 지웠다(원격에는 `main` 만 남음).
+- 릴리스 파일 이름(2026-12-01, 소유자 결정): 위 "릴리스 파일 이름 규칙". v0.3.0 첨부 4개는 다시 빌드하지 않고 이름만 바꿨다(내용·SHA-256 그대로). SHA256SUMS·릴리스 노트도 고치고, 새 주소로 내려받아 대조 OK. 커밋 ccf6e8b(`installer/build-linux.sh`, README, `docs/LINUX.md`, 이 파일). 옛 이름 주소는 404 가 된다.
+- 홈페이지(2026-12-02): dhplab-web 864b522 로 `/routeworker/`, `/ko/routeworker/`, 홈 카드의 링크를 새 이름으로 고쳤다(소유자 승인 배포). 라이브에서 내려받기 링크 4개와 태그 링크 200, 페이지의 SHA-256 4개 일치, 옛 이름 0건을 확인했다.
+
 ### 2026-11-22 (v0.2.1: 아이콘, 정보 화면)
 
 - 사용자 요청: 로고·아이콘 변경과 About 추가. 디자인은 DHPLab 세션이 준비 — 후보 3개 중 사용자가 **A(fork)** 선택.
@@ -255,7 +263,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\capture.ps1 `
 - ~~실제 키보드로 Ctrl/Shift+클릭, Delete, Ctrl+A, Esc 동작 확인~~ — 사용자 확인 완료 (2026-11-15).
 - ~~관리자 권한에서 단일/다중/일괄 삭제~~ — 사용자 확인 완료 (2026-11-15).
 - ~~관리자 권한에서 라우트 추가 → 편집~~ — 사용자 확인 완료 (2026-11-15).
-- **lucide 아이콘 화면 확인(Windows)**: 2026-11-29 세션 기록의 확인 목록. 다음 릴리스 zip 에 `assets/LICENSE-lucide.txt` 포함.
+- ~~lucide 아이콘 화면 확인(Windows)~~ — v0.3.0 Windows 판에서 소유자와 확인 (2026-11-30). zip 에 `LICENSE-lucide.txt` 포함됨.
+- 다음 릴리스: Windows 첨부는 손으로 올리므로 이름 규칙(`RouteWorker-<버전>-windows-x64.exe`·`.zip`)을 지키고, 올린 뒤 DHPLab 세션에 링크·해시를 알린다.
 - 영구 라우트 저장/삭제와 재부팅 후 적용 여부 확인
   (테스트용 대상은 문서용 대역 `198.51.100.0/24` 권장).
 - ~~사용자의 첫 요청 문장이 끝나지 않았으므로 추가 요구 사항 확인~~ — 사용자가 "내 요구는 거의 완벽하게
