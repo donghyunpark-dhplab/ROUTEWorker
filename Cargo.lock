@@ -4065,8 +4065,8 @@ dependencies = [
 
 [[package]]
 name = "worker-ui"
-version = "0.2.0"
-source = "git+https://github.com/donghyunpark-dhplab/WorkerUI?rev=f5d21f17e035031d9e4589228078883f0ef9c45e#f5d21f17e035031d9e4589228078883f0ef9c45e"
+version = "0.2.1"
+source = "git+https://github.com/donghyunpark-dhplab/WorkerUI?rev=cff8bffbc1ea638797d1a95e60cf6c8bf7b74a9f#cff8bffbc1ea638797d1a95e60cf6c8bf7b74a9f"
 dependencies = [
  "egui",
 ]

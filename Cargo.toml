@@ -10,11 +10,11 @@ license = "MIT"
 egui_extras = "0.37.0"
 # Worker 시리즈 공용 UI 부품(테마, 글꼴, 아이콘, 도구 줄, 대화 창, 표 머리·열 폭, 상태 줄). 공개 저장소의 커밋으로 고정한다
 # (태그 v0.2.0). 로컬 경로·[patch]·비공개 주소는 쓰지 않는다(tools/check-public.mjs).
-worker-ui = { git = "https://github.com/donghyunpark-dhplab/WorkerUI", rev = "f5d21f17e035031d9e4589228078883f0ef9c45e" }
+worker-ui = { git = "https://github.com/donghyunpark-dhplab/WorkerUI", rev = "cff8bffbc1ea638797d1a95e60cf6c8bf7b74a9f" }
 
 [dev-dependencies]
 # `test_support`: 창 없이 egui 한 번 돌리기, 표 열 간격 검사, lucide 출처 검사.
-worker-ui = { git = "https://github.com/donghyunpark-dhplab/WorkerUI", rev = "f5d21f17e035031d9e4589228078883f0ef9c45e", features = ["test-support"] }
+worker-ui = { git = "https://github.com/donghyunpark-dhplab/WorkerUI", rev = "cff8bffbc1ea638797d1a95e60cf6c8bf7b74a9f", features = ["test-support"] }
 
 # eframe 기능은 두 OS 모두 기본값을 끄고 적는다 (SockWorker 와 같은 방식). 글꼴은 worker-ui `fonts::install` 이
 # OS 글꼴 파일을 직접 읽으므로 egui 내장 글꼴(`default_fonts`)과 OS 대체 글꼴 찾기(`system_fonts`)를 켜지 않는다.

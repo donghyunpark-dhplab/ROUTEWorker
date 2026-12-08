@@ -2808,7 +2808,8 @@ impl App {
                     t("about.name_links"),
                 ];
                 let name_w = FactsGrid::name_width_for(ui, &names);
-                let value_w = (ABOUT_W - name_w - ui.spacing().item_spacing.x).floor();
+                // 본문 폭은 스크롤 막대가 자리를 차지하면 ABOUT_W 보다 좁다: 지금 남은 폭에 맞춘다.
+                let value_w = (ui.available_width() - name_w - ui.spacing().item_spacing.x).floor();
                 let grid = FactsGrid::new(name_w, value_w);
                 grid.text_row(ui, names[0], text::LICENSE);
                 grid.text_row(ui, names[1], text::COPYRIGHT);
