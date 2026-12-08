@@ -98,6 +98,6 @@ cargo-zigbuild로 glibc 2.35 기준으로 링크하므로 빌드 PC의 배포판
 
 [MIT](LICENSE) · Copyright (c) 2026 DHPLab Consulting · https://dhplab.com
 
-아이콘 글꼴은 Lucide(lucide-static 1.82.0)의 부분 집합이며 Lucide의 라이선스를 따릅니다. [assets/LICENSE-lucide.txt](assets/LICENSE-lucide.txt)를 참고하세요.
+아이콘 글꼴은 Lucide(lucide-static 1.82.0)의 부분 집합 둘(RouteWorker 것과 공용 UI 크레이트 worker-ui 것)이며 둘 다 Lucide의 라이선스를 따릅니다. [assets/LICENSE-lucide.txt](assets/LICENSE-lucide.txt)를 참고하세요.
 
 함께 배포하는 오픈 소스 구성 요소와 그 라이선스 본문은 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)에 있습니다. 앱 정보 창의 "서드파티 라이선스"도 이 파일을 엽니다.

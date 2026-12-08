@@ -1,5 +1,5 @@
 #!/bin/sh
-# AppImage 진입점 (보기 전용 판, docs/LINUX.md 1·9절).
+# AppImage 진입점 (읽기 전용(AppImage) 판, docs/LINUX.md 1·9절).
 # AppImage 에는 앱만 넣는다: 권한 도우미와 polkit 정책은 넣지 않고, 이 PC 에 .deb 의 도우미가 있어도 쓰지 않는다
 # (앱이 AppImage 런타임의 APPIMAGE 변수와 이 AppDir 모양을 보고 알아본다).
 # usr/lib 에는 배포판 기본 설치에 없을 수 있는 창 라이브러리(libxkbcommon-x11 등)를 넣어 둔다.

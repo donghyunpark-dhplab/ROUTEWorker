@@ -6,9 +6,9 @@ Windows 라우팅 테이블을 GUI로 조회·설정하는 Rust 프로그램. �
 ## 한눈에 보기
 
 - 언어/툴체인: Rust (edition 2024), `stable-x86_64-pc-windows-msvc`
-- GUI: `eframe`/`egui` 0.37 + `egui_extras`(테이블). 렌더러는 기본값(wgpu).
+- GUI: `eframe`/`egui` 0.37 + `egui_extras`(테이블) + Worker 시리즈 공용 UI 크레이트 `worker-ui` 0.2.0(공개 WorkerUI 저장소의 커밋을 `rev` 로 고정, 0.4.0 부터). 렌더러는 Windows wgpu, Linux glow. eframe 기본 기능은 두 OS 모두 끄고 적는다(`default_fonts`·`system_fonts` 없음).
 - Windows API: `windows` 0.62 (IP Helper), `windows-registry` 0.100
-- UI 문구: 한국어. 한글 글꼴은 eframe의 `system_fonts` 기능(시스템 글꼴 자동 대체)에 의존.
+- UI 문구: 한국어·영어 사전(`src/i18n`). 글꼴은 `worker_ui::fonts::install` 이 OS 글꼴 파일(Windows Segoe UI·맑은 고딕·Consolas, Linux Noto Sans CJK KR·DejaVu)을 직접 읽는다. 테마와 강조색(SockWorker 파랑)은 `src/theme.rs`.
 
 ## 빌드 / 실행 / 테스트
 
@@ -93,7 +93,8 @@ bash installer/build-linux.sh --check-leaks <파일|폴더>...   # 경로 새김
 | `src/selection.rs` | 다중 선택 상태 (클릭 / Ctrl+클릭 / Shift+클릭 규칙) + 테스트 |
 | `tools/linux-test/` | Linux 시험용 Docker 환경 (라우트·NM·pkexec 시험은 이 안에서만, README 참고) |
 | `tools/capture.ps1` | 앱 창 캡처 + 합성 클릭 (UI 확인용, 아래 참고) |
-| `src/icons.rs`, `src/lucide.gen.rs` | UI 아이콘: lucide 아이콘 글꼴 등록과 그리기 도우미, 생성된 아이콘 표 |
+| `src/icons.rs`, `src/lucide.gen.rs` | 글꼴 설치(`worker_ui::fonts::install`)와 RouteWorker 만 그리는 lucide 아이콘(크레이트에 있는 아이콘은 `worker_ui::icons::Icon`), 생성된 아이콘 표 |
+| `src/theme.rs` | 강조색(SockWorker 파랑)을 `worker_ui::theme::apply` 에 넘긴다 |
 | `tools/gen-icon-font.mjs` | `assets/lucide-subset.ttf`(쓰는 글리프만)·`lucide.gen.rs`·`assets/LICENSE-lucide.txt` 생성 (Node, npm 의존 없음). `--check`, `--check --source <lucide-static 1.82.0 패키지>` |
 | `installer/build.ps1` | Windows 릴리스 zip·`SHA256SUMS.windows` (위 "Windows 릴리스 만들기"). `-AllowDirty` 는 시험용 |
 | `installer/build-linux.sh` | Linux 배포 파일: cargo-zigbuild(glibc 2.35)로 `routeworker`·`routeworker-helper` 릴리스 빌드, glibc 검사, `cargo deb --no-build`, AppImage → `dist/`(고지 `THIRD-PARTY-NOTICES.txt` 는 만들지 않고 `--check` 만, 둘 다에 넣는다) (`--deb` 면 .deb 만). docs/LINUX.md 9절 |

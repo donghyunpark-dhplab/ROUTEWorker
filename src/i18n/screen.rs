@@ -27,6 +27,11 @@ const KO: &[(&str, &str)] = &[
     // toolbar
     ("toolbar.btn_refresh", "새로 고침"),
     ("toolbar.btn_new_route", "새 라우트"),
+    ("toolbar.new_route_tip", "새 라우트를 추가합니다"),
+    (
+        "toolbar.edit_tip",
+        "선택한 라우트를 편집합니다 (행을 두 번 클릭해도 됩니다)",
+    ),
     ("toolbar.no_single_selection", "라우트를 하나만 선택하세요"),
     ("toolbar.btn_delete_count", "삭제 ({count})"),
     (
@@ -44,6 +49,10 @@ const KO: &[(&str, &str)] = &[
     ("toolbar.btn_about", "정보"),
     ("toolbar.about_tip", "{app} 정보"),
     ("toolbar.btn_auto_refresh", "자동 새로 고침"),
+    (
+        "toolbar.auto_refresh_tip",
+        "{seconds}초마다 라우팅 테이블을 다시 읽습니다",
+    ),
     // filter
     ("filter.family_all", "전체"),
     ("filter.search_hint", "검색 (주소, 인터페이스)"),
@@ -73,6 +82,10 @@ const KO: &[(&str, &str)] = &[
     ),
     // banner
     ("banner.btn_restart_admin", "관리자로 다시 시작"),
+    (
+        "banner.restart_admin_tip",
+        "Windows 의 확인 창(UAC)을 거쳐 관리자 권한으로 다시 실행합니다",
+    ),
     (
         "banner.read_only_windows",
         "읽기 전용. 라우트를 추가/편집/삭제하려면 관리자 권한이 필요합니다.",
@@ -112,6 +125,7 @@ const KO: &[(&str, &str)] = &[
     ("table.table_name", "테이블 {table}"),
     ("table.hop_weight", "가중치 {weight}"),
     ("table.hop_link_down", "링크 내려감"),
+    ("table.ip_route_note", "ip route 의 원문 표기입니다"),
     // kind
     ("kind.system", "시스템"),
     ("kind.static", "정적"),
@@ -128,14 +142,28 @@ const KO: &[(&str, &str)] = &[
     ("form.destination_hint", "예: 10.0.0.0 또는 10.0.0.0/8"),
     ("form.netmask", "넷마스크 / 프리픽스"),
     (
+        "form.netmask_tip",
+        "목적지 네트워크의 크기입니다. IPv4 는 넷마스크(255.255.255.0)나 프리픽스 길이(24), \
+         IPv6 는 프리픽스 길이(64)로 적습니다.",
+    ),
+    (
         "form.netmask_hint",
         "예: 255.0.0.0 또는 8 (비우면 호스트 라우트)",
     ),
     ("form.gateway", "게이트웨이"),
+    (
+        "form.gateway_tip",
+        "이 목적지로 가는 패킷을 넘겨받을 라우터의 주소입니다. 비우면 게이트웨이 없이 인터페이스에서 \
+         바로 닿는 on-link 라우트가 됩니다.",
+    ),
     ("form.gateway_hint", "예: 192.168.0.1 (비우면 on-link)"),
     ("form.interface", "인터페이스"),
     ("form.interface_auto", "자동 (게이트웨이 기준)"),
     ("form.metric", "메트릭"),
+    (
+        "form.metric_tip",
+        "같은 목적지로 가는 라우트가 여럿이면 메트릭이 작은 라우트를 먼저 씁니다.",
+    ),
     (
         "form.metric_effective_note",
         "실제 값 = 이 값 + 인터페이스 메트릭",
@@ -320,6 +348,10 @@ const KO: &[(&str, &str)] = &[
     ("persistent.metric_default_inline", "기본값"),
     ("persistent.col_table_attrs", "테이블·속성"),
     (
+        "persistent.nm_attrs_note",
+        "NetworkManager route-data 의 원문 표기입니다",
+    ),
+    (
         "persistent.nm_intro",
         "NetworkManager 연결 프로필에 저장된 라우트입니다 (재부팅 후에도 유지). \
          프로필에 저장하거나 삭제하면 NetworkManager 가 그 인터페이스에 바로 다시 적용하므로, \
@@ -338,8 +370,6 @@ const KO: &[(&str, &str)] = &[
         "persistent.group_no_interface",
         "활성 인터페이스 없음 (연결되면 적용)",
     ),
-    ("persistent.group_interfaces", "인터페이스 {interfaces}"),
-    ("persistent.group_interfaces_one", "인터페이스 {interfaces}"),
     ("persistent.storage", "저장 위치"),
 ];
 
@@ -347,6 +377,11 @@ const EN: &[(&str, &str)] = &[
     // toolbar
     ("toolbar.btn_refresh", "Refresh"),
     ("toolbar.btn_new_route", "New route"),
+    ("toolbar.new_route_tip", "Add a new route"),
+    (
+        "toolbar.edit_tip",
+        "Edit the selected route (or double-click its row)",
+    ),
     ("toolbar.no_single_selection", "Select exactly one route"),
     ("toolbar.btn_delete_count", "Delete ({count})"),
     (
@@ -367,6 +402,10 @@ const EN: &[(&str, &str)] = &[
     ("toolbar.btn_about", "About"),
     ("toolbar.about_tip", "About {app}"),
     ("toolbar.btn_auto_refresh", "Auto-refresh"),
+    (
+        "toolbar.auto_refresh_tip",
+        "Reads the routing table again every {seconds} s",
+    ),
     // filter
     ("filter.family_all", "All"),
     ("filter.search_hint", "Search (address, interface)"),
@@ -399,6 +438,10 @@ const EN: &[(&str, &str)] = &[
     ),
     // banner
     ("banner.btn_restart_admin", "Restart as administrator"),
+    (
+        "banner.restart_admin_tip",
+        "Runs RouteWorker again as administrator, after the Windows confirmation (UAC)",
+    ),
     (
         "banner.read_only_windows",
         "Read-only. Adding, editing or deleting routes needs administrator rights.",
@@ -438,6 +481,7 @@ const EN: &[(&str, &str)] = &[
     ("table.table_name", "table {table}"),
     ("table.hop_weight", "weight {weight}"),
     ("table.hop_link_down", "link down"),
+    ("table.ip_route_note", "As written by ip route"),
     // kind
     ("kind.system", "System"),
     ("kind.static", "Static"),
@@ -457,14 +501,28 @@ const EN: &[(&str, &str)] = &[
     ("form.destination_hint", "e.g. 10.0.0.0 or 10.0.0.0/8"),
     ("form.netmask", "Netmask / Prefix length"),
     (
+        "form.netmask_tip",
+        "The size of the destination network: for IPv4 a netmask (255.255.255.0) or a prefix length (24), \
+         for IPv6 a prefix length (64).",
+    ),
+    (
         "form.netmask_hint",
         "e.g. 255.0.0.0 or 8 (empty = host route)",
     ),
     ("form.gateway", "Gateway"),
+    (
+        "form.gateway_tip",
+        "The router that takes the packets for this destination. Leave it empty for an on-link route, \
+         reached directly on the interface without a gateway.",
+    ),
     ("form.gateway_hint", "e.g. 192.168.0.1 (empty = on-link)"),
     ("form.interface", "Interface"),
     ("form.interface_auto", "Automatic (by gateway)"),
     ("form.metric", "Metric"),
+    (
+        "form.metric_tip",
+        "When several routes lead to the same destination, the one with the lower metric is used first.",
+    ),
     (
         "form.metric_effective_note",
         "Effective value = this value + interface metric",
@@ -650,6 +708,10 @@ const EN: &[(&str, &str)] = &[
     ("persistent.metric_default_inline", "default"),
     ("persistent.col_table_attrs", "Table · attributes"),
     (
+        "persistent.nm_attrs_note",
+        "As written in NetworkManager route-data",
+    ),
+    (
         "persistent.nm_intro",
         "Routes saved in NetworkManager connection profiles (kept after reboot). \
          Saving to or deleting from a profile makes NetworkManager reapply it to that interface right away, \
@@ -668,7 +730,5 @@ const EN: &[(&str, &str)] = &[
         "persistent.group_no_interface",
         "No active interface (applied when connected)",
     ),
-    ("persistent.group_interfaces", "Interfaces {interfaces}"),
-    ("persistent.group_interfaces_one", "Interface {interfaces}"),
     ("persistent.storage", "Storage"),
 ];

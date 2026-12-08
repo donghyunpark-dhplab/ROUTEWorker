@@ -11,7 +11,7 @@ use super::{
     CommandStyle, EditMode, Error, PersistentAddCheck, PersistentEntry, PersistentGroup,
     PersistentMode, PlatformCaps, RouteNotes,
 };
-use crate::i18n::{t, tf};
+use crate::i18n::t;
 use crate::model::{PersistentRoute, Route, RouteSpec, prefix_to_mask_v4};
 use crate::text;
 
@@ -56,10 +56,10 @@ pub fn edit_route(old: &Route, spec: &RouteSpec) -> Result<(), Error> {
             route::set_metric(old, spec.metric)?;
         }
     } else {
-        // 새 라우트를 먼저 만들고 성공했을 때만 기존 것을 지운다.
+        // 새 라우트를 먼저 만들고 성공했을 때만 기존 것을 지운다. 실패 문구는
+        // "새 라우트를 추가했습니다 · 기존 라우트 삭제 실패 · {이유}" (저장 길과 같은 끝, Linux 와 같음).
         add_route(spec)?;
-        delete_route(old)
-            .map_err(|e| e.map(|m| tf("error.new_added_delete_failed", &[("error", m)])))?;
+        delete_route_as(old, "op.delete_old_route").map_err(super::new_added_but)?;
     }
     Ok(())
 }

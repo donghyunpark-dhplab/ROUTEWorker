@@ -9,6 +9,7 @@ mod platform;
 mod selection;
 mod settings;
 mod text;
+mod theme;
 
 use eframe::egui;
 
