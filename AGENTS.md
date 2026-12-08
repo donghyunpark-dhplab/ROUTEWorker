@@ -36,37 +36,28 @@ node tools/check-public.mjs --self-test  # 검사 스크립트 자체 시험 (�
 
 ## Windows 릴리스 만들기
 
-스크립트 없이 아래 명령을 저장소 폴더의 PowerShell 에서 차례로 친다. Linux 는 `installer/build-linux.sh`.
+저장소 폴더의 PowerShell 에서 한 줄. Linux 는 `installer/build-linux.sh`.
 
 ```powershell
-node tools/check-public.mjs                       # 0 findings 여야 한다
-if ($env:RUSTFLAGS -or $env:CARGO_ENCODED_RUSTFLAGS) { throw 'RUSTFLAGS 를 비우고 다시' }
-# 경로 가리기: exe 안에 빌드 PC 의 홈 경로(계정 이름)가 남지 않게 한다.
-$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
-$rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { "$env:USERPROFILE\.rustup" }
-$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "--remap-path-prefix=$cargoHome=/cargo --remap-path-prefix=$rustupHome=/rustup --remap-path-prefix=$PWD=/build"
-$env:CFLAGS = "/d1trimfile:$env:USERPROFILE\"
-cargo build --release --locked                    # target\release\routeworker.exe
-# 서드파티 라이선스 고지: Windows 대상 의존성만 (about.toml 의 허용 라이선스 밖이 들어오면 실패한다)
-New-Item -ItemType Directory -Force dist\windows | Out-Null
-cargo about generate about.hbs --locked --target x86_64-pc-windows-msvc --output-file dist\windows\THIRD_PARTY_LICENSES.html
-# zip: exe 이름은 RouteWorker.exe, 고지는 exe 옆 (정보 창이 exe 옆에서 찾는다)
-$v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-$stage = "dist\windows\RouteWorker-$v"
-Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
-New-Item -ItemType Directory $stage | Out-Null
-Copy-Item target\release\routeworker.exe "$stage\RouteWorker.exe"
-Copy-Item LICENSE, README.md, assets\LICENSE-lucide.txt, dist\windows\THIRD_PARTY_LICENSES.html $stage
-Compress-Archive -Path "$stage\*" -DestinationPath "dist\RouteWorker-$v-windows-x64.zip" -Force
-Copy-Item target\release\routeworker.exe "dist\RouteWorker-$v-windows-x64.exe"
-# 확인: exe 안에 계정 이름이 0 번 나와야 한다
-$t = [IO.File]::ReadAllText((Resolve-Path target\release\routeworker.exe), [Text.Encoding]::GetEncoding(28591))
-([regex]::Matches($t, [regex]::Escape($env:USERNAME), 'IgnoreCase')).Count
+powershell -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1
 ```
 
-- 경로 가리기는 대상 전용 변수(`CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS`)로 한다. `RUSTFLAGS` 는 다른 rustflags 설정을 통째로 대신하므로 쓰지 않는다. 지금은 `.cargo/config.toml` 이 없어 겹치는 설정이 없다. 홈 경로에 빈칸이 있으면 이 변수(빈칸으로 나눔)로는 가릴 수 없다.
-- `CFLAGS=/d1trimfile:` 은 C 코드를 MSVC 로 컴파일하는 의존성용이다. 지금 Windows 의존성에는 없지만(`cargo tree --target x86_64-pc-windows-msvc -e build -i cc` 가 비어 있음) 생겨도 가려지게 둔다. 짧은 이름(8.3) 경로로 컴파일되는 경우가 있으면 그 접두도 더한다.
-- 이 변수들은 그 PowerShell 창에만 남는다. 끝나면 창을 닫거나 `Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, Env:CFLAGS`.
+결과: `dist\RouteWorker-<버전>-windows-x64.zip` 과 `dist\SHA256SUMS.windows`(sha256sum 꼴, zip 한 줄). 끝에 zip 의 경로·크기·SHA-256 을 찍는다. 버전은 `Cargo.toml` `[package]` 에서 읽는다. 0.4.0 부터 단독 exe 는 내지 않는다(Windows 는 zip 하나, SockWorker 와 같은 방식).
+
+스크립트가 하는 일 (차례대로, 하나라도 실패하면 멈춘다):
+
+1. 사전 검사: `RUSTFLAGS`·`CARGO_ENCODED_RUSTFLAGS`·`CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS` 가 설정돼 있으면 멈춘다. `git status --porcelain` 이 비어 있어야 한다(릴리스는 커밋에서 만든다). `node tools/check-public.mjs` 가 exit 0. `node tools/gen-third-party-notices.mjs --check` 가 exit 0 (고지가 낡았으면 `node tools/gen-third-party-notices.mjs` 로 다시 만들고 `THIRD-PARTY-NOTICES.txt` 를 커밋).
+2. 경로 가리기: exe 안에 빌드 PC 의 홈 경로(계정 이름)가 남지 않게, 실제 경로를 계산해 `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS` 에 `--remap-path-prefix` 를 넣는다. CARGO_HOME(기본 `%USERPROFILE%\.cargo`)→`/cargo`, RUSTUP_HOME(기본 `%USERPROFILE%\.rustup`)→`/rustup`, 저장소 폴더→`/build`, target 폴더(`cargo metadata` 의 `target_directory`, `CARGO_TARGET_DIR` 반영)→`/target`. target 이 저장소 밖에 있으면 build.rs 출력(OUT_DIR) 경로가 저장소 가리기로는 안 가려지므로 target 도 따로 넣는다. rustc 는 맞는 것 가운데 마지막을 쓰므로 target 이 저장소 뒤에 온다. `CFLAGS` 에는 같은 폴더들과 `%USERPROFILE%` 의 `/d1trimfile:` 을 긴 이름과 8.3 짧은 이름으로 넣는다.
+3. `cargo build --release --locked`
+4. zip: `RouteWorker-<버전>/` 폴더 하나 아래 `RouteWorker.exe`(= `routeworker.exe`), `THIRD-PARTY-NOTICES.txt`, `LICENSE`, `LICENSE-lucide.txt`, `README.md`. 항목 이름은 `/` 로 쓴다(System.IO.Compression; Windows PowerShell 5.1 의 Compress-Archive 는 `\` 를 쓸 수 있다).
+5. 사용자 경로 검사: exe 바이트에서 `C:\Users\`·`C:/Users/`·`\AppData\`·`/AppData/`·지금 계정 이름을 ASCII 와 UTF-16LE 로, 대소문자 없이 찾는다. 하나라도 있으면 zip 을 지우고 실패로 끝난다.
+6. `dist\SHA256SUMS.windows` 를 쓴다.
+
+- `-AllowDirty`: 커밋 안 한 변경이 있어도 돈다. 스크립트 시험용이고, 시작과 끝에 "TEST BUILD … Do not publish" 를 찍는다. 그 zip 은 내지 않는다.
+- 경로 가리기는 대상 전용 변수로 한다. `RUSTFLAGS` 는 다른 rustflags 설정을 통째로 대신하므로 쓰지 않는다. 지금은 `.cargo/config.toml` 이 없어 겹치는 설정이 없다. 이 변수는 빈칸으로 나뉘므로 가릴 폴더 경로에 빈칸이 있으면 가릴 수 없다: 스크립트는 그 경로를 알리고 멈춘다(`CFLAGS` 는 빈칸 없는 8.3 짧은 이름만 넣는다).
+- `CFLAGS=/d1trimfile:` 은 C 코드를 MSVC 로 컴파일하는 의존성용이다. 지금 Windows 의존성에는 없지만(`cargo tree --target x86_64-pc-windows-msvc -e build -i cc` 가 비어 있음) 생겨도 가려지게 둔다.
+- 스크립트가 바꾼 환경 변수(`CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS`, `CFLAGS`)는 끝나면(실패해도) 원래 값으로 되돌린다.
+- 서드파티 고지 `THIRD-PARTY-NOTICES.txt` 는 저장소 루트에 커밋해 두는 일반 텍스트 파일이다. `tools/gen-third-party-notices.mjs`(SockWorker 에서 옮김, Node 내장 기능과 cargo·rustc 만 씀)가 Windows x86_64 와 Linux x86_64 두 대상의 의존성을 합쳐 만든다. 패키지에 라이선스 본문이 없는 의존성의 본문·추가 고지·lucide 글꼴 라이선스는 `third-party/`(README 참고)에 출처와 sha256 을 적어 둔다. 의존성을 바꾸면 다시 만들어 함께 커밋한다.
 - v0.3.0 까지의 Windows exe 는 가리지 않고 빌드했다 (2026-12-08, 이 PC 에 남은 v0.3.0 빌드 exe 안에 빌드 PC 의 홈 경로가 글자로 남아 있음을 확인).
 
 ## 구조
@@ -88,9 +79,11 @@ $t = [IO.File]::ReadAllText((Resolve-Path target\release\routeworker.exe), [Text
 | `tools/capture.ps1` | 앱 창 캡처 + 합성 클릭 (UI 확인용, 아래 참고) |
 | `src/icons.rs`, `src/lucide.gen.rs` | UI 아이콘: lucide 아이콘 글꼴 등록과 그리기 도우미, 생성된 아이콘 표 |
 | `tools/gen-icon-font.mjs` | `assets/lucide-subset.ttf`(쓰는 글리프만)·`lucide.gen.rs`·`assets/LICENSE-lucide.txt` 생성 (Node, npm 의존 없음). `--check`, `--check --source <lucide-static 1.82.0 패키지>` |
+| `installer/build.ps1` | Windows 릴리스 zip·`SHA256SUMS.windows` (위 "Windows 릴리스 만들기"). `-AllowDirty` 는 시험용 |
 | `installer/build-linux.sh` | Linux 배포 파일: cargo-zigbuild(glibc 2.35)로 `routeworker`·`routeworker-helper` 릴리스 빌드, glibc 검사, cargo-about 고지, `cargo deb --no-build`, AppImage → `dist/` (`--deb` 면 .deb 만). docs/LINUX.md 9절 |
 | `Cargo.toml` `[package.metadata.deb]` | .deb 내용·의존성 (dlopen 하는 창·GL·fontconfig 라이브러리와 `pkexec \| policykit-1` 은 직접 적음, NM 은 Suggests 만) |
-| `about.toml`, `about.hbs` | cargo-about 설정(허용 라이선스)과 `THIRD_PARTY_LICENSES.html` 틀. Linux 는 `build-linux.sh`, Windows 는 위 "Windows 릴리스 만들기"가 만든다. 정보 창의 "서드파티 라이선스"가 이 파일을 연다(exe 옆, Linux 는 `../share/doc/routeworker` 도) |
+| `THIRD-PARTY-NOTICES.txt`, `tools/gen-third-party-notices.mjs`, `third-party/` | 서드파티 라이선스 고지(커밋하는 일반 텍스트)와 그 생성기(`--check` 는 낡았는지 검사), 보충 본문. 정보 창의 "서드파티 라이선스"가 이 파일을 연다(exe 옆, Linux 는 `../share/doc/routeworker` 도). Windows zip 과 .deb 에 들어간다 |
+| `about.toml`, `about.hbs` | cargo-about 설정(허용 라이선스, 위 생성기도 같은 목록을 쓴다)과 `THIRD_PARTY_LICENSES.html` 틀. 지금은 `build-linux.sh` 만 쓴다 |
 | `tools/check-public.mjs` | 공개 저장소 검사 (위 "공개 저장소 검사", Node, npm 의존 없음). `--self-test` |
 | `packaging/linux/com.dhplab.routeworker.policy` | polkit 정책 (`exec.path` = `helper_client.rs` 의 `HELPER_PATH`) |
 | `packaging/linux/com.dhplab.routeworker.desktop`, `….metainfo.xml` | 메뉴 항목·AppStream 정보. 파일 이름 = Wayland app_id(`src/main.rs` `APP_ID`), X11 WM_CLASS 도 같은 값 |
@@ -98,8 +91,8 @@ $t = [IO.File]::ReadAllText((Resolve-Path target\release\routeworker.exe), [Text
 
 - **Windows 릴리스 zip 에는 `routeworker-helper.exe` 를 넣지 않는다.** Linux 전용 도우미의 빈 껍데기라 Windows 빌드에도 생길 뿐이다.
 - **릴리스 파일 이름 규칙** (2026-12-01 소유자 결정, 모든 제품 공통 `RouteWorker-<버전>-<os>-x64[-setup].<확장자>`): 버전 앞에 `v` 없음, 아키텍처는 항상 `x64`.
-  - `RouteWorker-<버전>-windows-x64.exe` (단일 휴대용 exe, 예전 첨부 이름 `RouteWorker.exe`)
-  - `RouteWorker-<버전>-windows-x64.zip` (exe + LICENSE + README + LICENSE-lucide, 0.4.0 부터 + THIRD_PARTY_LICENSES.html, 예전 `RouteWorker-v<버전>-windows-x64.zip`)
+  - `RouteWorker-<버전>-windows-x64.exe`: 0.4.0 부터 내지 않음 (0.3.0 까지의 단일 휴대용 exe, 예전 첨부 이름 `RouteWorker.exe`)
+  - `RouteWorker-<버전>-windows-x64.zip` (exe + LICENSE + README + LICENSE-lucide, 0.4.0 부터 + THIRD-PARTY-NOTICES.txt 이고 `RouteWorker-<버전>/` 폴더 하나 아래, `installer/build.ps1` 이 만든다. 예전 `RouteWorker-v<버전>-windows-x64.zip`)
   - `RouteWorker-<버전>-linux-x64.deb` (`installer/build-linux.sh` 가 이 이름으로 만든다. 안의 패키지 이름은 `routeworker` 그대로)
   - `RouteWorker-<버전>-linux-x64.AppImage`
   - v0.3.0 GitHub 릴리스 첨부는 같은 날 위 이름으로 바꿨다 (내용은 그대로). zip 안의 exe 이름 `RouteWorker.exe` 와 `build.rs` 의 `OriginalFilename` 은 프로그램 자체 파일 이름이라 바꾸지 않는다.

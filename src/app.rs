@@ -28,9 +28,10 @@ const WEBSITE_URL: &str = "https://dhplab.com";
 /// UI가 한국어이므로 한국어 제품 페이지로 연결한다 (영어: https://dhplab.com/routeworker/).
 const PRODUCT_URL: &str = "https://dhplab.com/ko/routeworker/";
 const REPO_URL: &str = "https://github.com/donghyunpark-dhplab/ROUTEWorker";
-/// 배포물에 함께 넣는 서드파티 라이선스 고지 (cargo-about, `about.hbs`).
-/// Windows zip 은 exe 옆에, Linux 는 `installer/build-linux.sh` 가 doc 폴더에 넣는다.
-const NOTICES_FILE: &str = "THIRD_PARTY_LICENSES.html";
+/// 배포물에 함께 넣는 서드파티 라이선스 고지. 저장소 루트의 일반 텍스트 파일로,
+/// `tools/gen-third-party-notices.mjs` 가 만든다 (SockWorker 와 같은 이름·방식).
+/// Windows zip 은 exe 옆에, Linux .deb 는 `/usr/share/doc/routeworker` 에 넣는다.
+const NOTICES_FILE: &str = "THIRD-PARTY-NOTICES.txt";
 
 const AUTO_REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 /// 자동 새로 고침 때 NetworkManager 상태를 다시 읽는 간격 (Linux). 수동 새로 고침과 변경 뒤에는 바로 읽는다.
@@ -521,6 +522,11 @@ fn notices_path() -> Option<&'static Path> {
             .find(|p| p.is_file())
     })
     .as_deref()
+}
+
+/// 고지 파일을 찾지 못했을 때 정보 창에 보이는 글.
+fn notices_missing_text() -> String {
+    format!("{NOTICES_FILE} 파일이 실행 파일 옆에 없습니다.")
 }
 
 /// 파일을 OS 기본 프로그램으로 연다: Windows explorer.exe, Linux xdg-open.
@@ -2161,12 +2167,15 @@ impl App {
                 ui.label(PUBLISHER);
                 ui.weak(COPYRIGHT);
                 ui.weak("MIT 라이선스");
-                // 서드파티 라이선스 고지 (용어: GLOSSARY G-33). 파일이 없으면 흐리게 두고 까닭을 툴팁으로.
+                // 서드파티 라이선스 고지 (용어: GLOSSARY G-33). 파일이 없으면 흐리게 두고 그렇다고 적는다.
                 let notices = notices_path();
                 let resp = ui
                     .add_enabled(notices.is_some(), egui::Link::new("서드파티 라이선스"))
                     .on_hover_text(NOTICES_FILE)
-                    .on_disabled_hover_text(format!("실행 파일 옆에 {NOTICES_FILE}이 없습니다."));
+                    .on_disabled_hover_text(notices_missing_text());
+                if notices.is_none() {
+                    ui.weak(notices_missing_text());
+                }
                 if resp.clicked()
                     && let Some(p) = notices
                     && let Err(e) = open_file(p)
@@ -2408,7 +2417,7 @@ mod tests {
     fn notices_are_looked_up_next_to_the_program() {
         let dir = Path::new("prog");
         let c = notices_candidates(dir);
-        assert_eq!(c[0], dir.join("THIRD_PARTY_LICENSES.html"));
+        assert_eq!(c[0], dir.join("THIRD-PARTY-NOTICES.txt"));
         assert_eq!(c.len(), if cfg!(target_os = "linux") { 2 } else { 1 });
     }
 
@@ -2417,7 +2426,7 @@ mod tests {
     fn notices_name_matches_the_deb_assets() {
         let manifest = include_str!("../Cargo.toml");
         assert!(manifest.contains(&format!(
-            "[\"dist/licenses/{NOTICES_FILE}\", \"usr/share/doc/routeworker/\""
+            "[\"{NOTICES_FILE}\", \"usr/share/doc/routeworker/\""
         )));
     }
 }
