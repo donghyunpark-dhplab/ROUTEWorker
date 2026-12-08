@@ -78,7 +78,7 @@ cmd_user() {
     [ $# -gt 0 ] || die "실행할 명령이 없습니다."
     local tty=()
     [ -t 0 ] && [ -t 1 ] && tty=(-t)
-    docker exec -i "${tty[@]}" -u tester -w /home/tester "$CONTAINER" "$@"
+    docker exec -i "${tty[@]}" -u tester -w /home/tester "$CONTAINER" "$@" # check-public: allow (container user)
 }
 
 cmd_shell() { cmd_exec bash -l; }

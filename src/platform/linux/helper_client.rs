@@ -433,7 +433,7 @@ mod tests {
 
         // 환경 변수: 값이 있으면 AppImage, 비어 있으면 무시.
         assert!(appimage_run(
-            Some(OsStr::new("/home/u/RouteWorker.AppImage")),
+            Some(OsStr::new("/home/u/RouteWorker.AppImage")), // check-public: allow (test path)
             None
         ));
         assert!(!appimage_run(Some(OsStr::new("")), None));
