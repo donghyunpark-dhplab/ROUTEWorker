@@ -24,10 +24,13 @@ use self::netlink::{RTN_UNICAST, TABLE_MAIN};
 use self::nm::{NmRoute, NmSnapshot};
 use self::proto::{Hop, Request};
 use super::{
-    CommandStyle, EditMode, PersistentAddCheck, PersistentEntry, PersistentGroup, PersistentMode,
-    PlatformCaps, RouteHop, RouteNotes,
+    CommandStyle, EditMode, Error, PersistentAddCheck, PersistentEntry, PersistentGroup,
+    PersistentMode, PlatformCaps, RouteHop, RouteNotes,
 };
+use crate::i18n::{t, tf};
 use crate::model::{Interface, PersistentRoute, Route, RouteSpec};
+use crate::text;
+use crate::text::linux as names;
 
 /// 다중 경로 라우트의 nexthop 하나 (덤프 순서대로).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -102,7 +105,7 @@ pub fn spec_key_part(spec: &RouteSpec) -> KeyPart {
 
 pub fn caps() -> PlatformCaps {
     PlatformCaps {
-        os_name: "Linux",
+        os_name: text::OS_LINUX,
         interface_metric: false,
         // NM 이 시스템 버스에 있을 때만 영구 기능을 보인다 (docs/LINUX.md 1·6절).
         persistent: nm::available(),
@@ -128,11 +131,11 @@ pub fn caps() -> PlatformCaps {
 // ---------------------------------------------------------------------------
 
 /// 모든 테이블을 읽는다. 화면이 main(기본)/모든 테이블 필터를 건다.
-pub fn list_routes() -> Result<Vec<Route>, String> {
+pub fn list_routes() -> Result<Vec<Route>, Error> {
     routes::list_routes(routes::Tables::All)
 }
 
-pub fn list_interfaces() -> Result<Vec<Interface>, String> {
+pub fn list_interfaces() -> Result<Vec<Interface>, Error> {
     routes::list_interfaces()
 }
 
@@ -197,19 +200,25 @@ fn delete_request(route: &Route) -> Request {
     }
 }
 
-fn helper_call(what: &str, request: &Request) -> Result<(), String> {
-    helper_client::call(request).map_err(|e| error_text(what, &e))
+/// 도우미에 명령 하나를 보낸다. `op` 는 실패 문구에 넣을 작업 이름의 사전 키.
+fn helper_call(op: &str, request: &Request) -> Result<(), Error> {
+    helper_client::call(request).map_err(|e| error_text(op, &e))
 }
 
-pub fn add_route(spec: &RouteSpec) -> Result<(), String> {
-    helper_call("라우트 추가", &add_request(spec))
+/// "{작업} 실패 · {이유}" (`op` 는 작업 이름의 사전 키).
+fn op_failed(op: &str, reason: &str) -> Error {
+    Error::failed(tf("error.op_failed", &[("op", t(op)), ("reason", reason)]))
 }
 
-pub fn delete_route(route: &Route) -> Result<(), String> {
+pub fn add_route(spec: &RouteSpec) -> Result<(), Error> {
+    helper_call("op.add_route", &add_request(spec))
+}
+
+pub fn delete_route(route: &Route) -> Result<(), Error> {
     if let Some(reason) = delete_block_reason(route) {
-        return Err(format!("라우트 삭제 실패: {reason}"));
+        return Err(op_failed("op.delete_route", &reason));
     }
-    helper_call("라우트 삭제", &delete_request(route))
+    helper_call("op.delete_route", &delete_request(route))
 }
 
 /// 편집 절차 (docs/LINUX.md 4절). [`plan_edit`] 가 고른다.
@@ -240,18 +249,19 @@ fn same_key_count(route: &Route, all: &[Route]) -> usize {
     all.iter().filter(|r| kernel_key(r) == key).count()
 }
 
+/// 커널 종류 이름 (`ip route` 의 낱말, 두 언어 같음).
 fn type_name(kind: u8) -> String {
     match kind {
-        netlink::RTN_UNICAST => "unicast".to_owned(),
-        netlink::RTN_LOCAL => "local".to_owned(),
-        netlink::RTN_BROADCAST => "broadcast".to_owned(),
-        netlink::RTN_ANYCAST => "anycast".to_owned(),
-        netlink::RTN_MULTICAST => "multicast".to_owned(),
-        netlink::RTN_BLACKHOLE => "blackhole".to_owned(),
-        netlink::RTN_UNREACHABLE => "unreachable".to_owned(),
-        netlink::RTN_PROHIBIT => "prohibit".to_owned(),
-        netlink::RTN_THROW => "throw".to_owned(),
-        k => format!("type {k}"),
+        netlink::RTN_UNICAST => names::TYPE_UNICAST.to_owned(),
+        netlink::RTN_LOCAL => names::TYPE_LOCAL.to_owned(),
+        netlink::RTN_BROADCAST => names::TYPE_BROADCAST.to_owned(),
+        netlink::RTN_ANYCAST => names::TYPE_ANYCAST.to_owned(),
+        netlink::RTN_MULTICAST => names::TYPE_MULTICAST.to_owned(),
+        netlink::RTN_BLACKHOLE => names::TYPE_BLACKHOLE.to_owned(),
+        netlink::RTN_UNREACHABLE => names::TYPE_UNREACHABLE.to_owned(),
+        netlink::RTN_PROHIBIT => names::TYPE_PROHIBIT.to_owned(),
+        netlink::RTN_THROW => names::TYPE_THROW.to_owned(),
+        k => format!("{} {k}", names::TYPE_NUMBERED),
     }
 }
 
@@ -259,9 +269,9 @@ fn type_name(kind: u8) -> String {
 fn type_text(kind: u8) -> Option<String> {
     match kind {
         netlink::RTN_UNICAST => None,
-        netlink::RTN_BLACKHOLE => Some("차단(blackhole)".to_owned()),
-        netlink::RTN_UNREACHABLE => Some("도달 불가(unreachable)".to_owned()),
-        netlink::RTN_PROHIBIT => Some("금지(prohibit)".to_owned()),
+        netlink::RTN_BLACKHOLE => Some(t("type.blackhole").to_owned()),
+        netlink::RTN_UNREACHABLE => Some(t("type.unreachable").to_owned()),
+        netlink::RTN_PROHIBIT => Some(t("type.prohibit").to_owned()),
         k => Some(type_name(k)),
     }
 }
@@ -270,34 +280,28 @@ fn type_text(kind: u8) -> Option<String> {
 pub fn edit_block_reason(route: &Route, all: &[Route]) -> Option<String> {
     let raw = &route.raw;
     if raw.table != TABLE_MAIN {
-        return Some(format!(
-            "main 이 아닌 테이블({})의 라우트는 편집할 수 없습니다",
-            routes::table_name(raw.table)
+        return Some(tf(
+            "linux.no_edit_table",
+            &[("table", &routes::table_name(raw.table))],
         ));
     }
     if raw.kind != RTN_UNICAST {
-        return Some(format!(
-            "{} 라우트는 편집할 수 없습니다",
-            type_name(raw.kind)
-        ));
+        return Some(tf("linux.no_edit_type", &[("type", &type_name(raw.kind))]));
     }
     if !raw.hops.is_empty() {
-        return Some(
-            "다중 경로 라우트는 편집할 수 없습니다 (통째 삭제만 할 수 있습니다)".to_owned(),
-        );
+        return Some(t("linux.no_edit_multipath").to_owned());
     }
     if let Some(id) = raw.nhid {
-        return Some(format!(
-            "nexthop 객체(nhid {id})를 쓰는 라우트는 편집할 수 없습니다 (삭제만 할 수 있습니다)"
-        ));
+        return Some(tf("linux.no_edit_nhid", &[("id", &id.to_string())]));
     }
     if raw.tos != 0 {
-        return Some("TOS 가 지정된 라우트는 편집할 수 없습니다".to_owned());
+        return Some(t("linux.no_edit_tos").to_owned());
     }
     let same = same_key_count(route, all);
     if same > 1 {
-        return Some(format!(
-            "같은 대상·메트릭의 라우트가 {same}개 있어 편집할 수 없습니다. 삭제한 뒤 다시 추가하세요"
+        return Some(tf(
+            "linux.no_edit_duplicate",
+            &[("count", &same.to_string())],
         ));
     }
     None
@@ -307,24 +311,27 @@ pub fn edit_block_reason(route: &Route, all: &[Route]) -> Option<String> {
 pub fn delete_block_reason(route: &Route) -> Option<String> {
     let raw = &route.raw;
     if raw.table != TABLE_MAIN {
-        return Some(format!(
-            "main 이 아닌 테이블({})의 라우트는 지울 수 없습니다",
-            routes::table_name(raw.table)
+        return Some(tf(
+            "linux.no_delete_table",
+            &[("table", &routes::table_name(raw.table))],
         ));
     }
     if raw.kind != RTN_UNICAST {
-        return Some(format!("{} 라우트는 지울 수 없습니다", type_name(raw.kind)));
+        return Some(tf(
+            "linux.no_delete_type",
+            &[("type", &type_name(raw.kind))],
+        ));
     }
     if raw.protocol == netlink::PROTO_UNSPEC {
-        return Some("프로토콜이 지정되지 않은 라우트는 정확히 지정해 지울 수 없습니다".to_owned());
+        return Some(t("linux.no_delete_unspec").to_owned());
     }
     None
 }
 
-/// 편집 절차를 고른다 (순수 함수). `all` 은 지금의 라우트 목록이다.
+/// 편집 절차를 고른다 (순수 함수). `all` 은 지금의 라우트 목록이다. 편집할 수 없으면 그 이유.
 pub fn plan_edit(old: &Route, spec: &RouteSpec, all: &[Route]) -> Result<EditPlan, String> {
     if let Some(reason) = edit_block_reason(old, all) {
-        return Err(format!("{reason}."));
+        return Err(reason);
     }
     let new_key = (
         spec.dest,
@@ -344,26 +351,23 @@ pub fn plan_edit(old: &Route, spec: &RouteSpec, all: &[Route]) -> Result<EditPla
 }
 
 /// 라우트를 편집한다. 지금 커널 상태를 다시 읽어 절차를 고르고, 두 단계가 필요하면 도우미 한 번에 보낸다.
-pub fn edit_route(old: &Route, spec: &RouteSpec) -> Result<(), String> {
+pub fn edit_route(old: &Route, spec: &RouteSpec) -> Result<(), Error> {
     let current = routes::list_routes(routes::Tables::Main)?;
     // 목록을 읽은 사이에 옛 라우트가 사라졌으면 멈춘다.
     let Some(old_now) = current.iter().find(|r| r.key() == old.key()) else {
-        return Err(format!(
-            "라우트 변경 실패: {}",
-            helper_client::errno_hint(3, "")
-        ));
+        return Err(op_failed("op.change_route", &helper_client::errno_hint(3)));
     };
-    match plan_edit(old_now, spec, &current).map_err(|e| format!("라우트 변경 실패: {e}"))? {
+    match plan_edit(old_now, spec, &current).map_err(|e| op_failed("op.change_route", &e))? {
         EditPlan::Unchanged => Ok(()),
-        EditPlan::Replace => helper_call("라우트 변경", &replace_request(spec)),
+        EditPlan::Replace => helper_call("op.change_route", &replace_request(spec)),
         EditPlan::AddThenDelete => helper_client::batch(|| {
             add_route(spec)?;
-            helper_call("라우트 삭제", &delete_request(old_now)).map_err(|e| {
-                if super::is_auth_canceled(&e) {
-                    "새 라우트는 추가했지만, 인증을 취소해 기존 라우트는 지우지 않았습니다."
-                        .to_owned()
+            // 새 라우트는 이미 들어갔다: "새 라우트를 추가했습니다 · {오류}" (인증 취소면 그 안내).
+            helper_call("op.delete_route", &delete_request(old_now)).map_err(|e| {
+                if e.is_auth_canceled() {
+                    Error::canceled(t("error.new_added_canceled"))
                 } else {
-                    format!("새 라우트는 추가했지만 기존 라우트를 지우지 못했습니다: {e}")
+                    e.map(|m| tf("error.new_added_delete_failed", &[("error", m)]))
                 }
             })
         }),
@@ -451,11 +455,7 @@ pub fn add_route_warning(state: &PersistentState, spec: &RouteSpec) -> Option<St
 }
 
 fn managed_warning(managed: Option<bool>) -> Option<String> {
-    (managed == Some(true)).then(|| {
-        "NetworkManager 가 관리하는 장치입니다. NM 이 다시 적용하거나 재연결할 때 이 라우트는 사라집니다 \
-         — 영구로 저장하려면 영구 추가를 쓰세요."
-            .to_owned()
-    })
+    (managed == Some(true)).then(|| t("linux.nm_managed_warning").to_owned())
 }
 
 // ---------------------------------------------------------------------------
@@ -469,7 +469,7 @@ pub struct PersistentState {
 }
 
 /// NM 의 장치·프로필을 읽는다 (D-Bus 를 여러 번 부른다. 화면은 작업 스레드에서 부른다).
-pub fn load_persistent_state() -> Result<PersistentState, String> {
+pub fn load_persistent_state() -> Result<PersistentState, Error> {
     Ok(PersistentState {
         snapshot: Some(nm::snapshot()?),
     })
@@ -509,14 +509,12 @@ pub fn persistent_groups(state: &PersistentState) -> Vec<PersistentGroup> {
             name: p.id.clone(),
             storage: p.storage.text(),
             devices: p.active_on.clone(),
-            note: p.unsaved.then(|| {
-                "메모리 전용 연결입니다. 재부팅하면 이 라우트는 사라집니다 \
-                 (여기에 영구 추가하면 디스크에 새 프로필이 생깁니다)."
-                    .to_owned()
-            }),
-            locked: p.is_external().then(|| {
-                "NetworkManager 밖에서 설정된 장치의 외부 연결이라 바꿀 수 없습니다.".to_owned()
-            }),
+            note: p
+                .unsaved
+                .then(|| t("linux.group_in_memory_note").to_owned()),
+            locked: p
+                .is_external()
+                .then(|| t("linux.group_external_locked").to_owned()),
             entries: p.routes.iter().map(|r| entry_of(snap, p, r)).collect(),
         })
         .collect();
@@ -533,9 +531,7 @@ pub fn persistent_groups(state: &PersistentState) -> Vec<PersistentGroup> {
 pub fn persistent_add_check(state: &PersistentState, spec: &RouteSpec) -> PersistentAddCheck {
     let Some(snap) = &state.snapshot else {
         return PersistentAddCheck {
-            blocked: Some(
-                "NetworkManager 정보를 아직 읽지 못했습니다. 잠시 뒤 다시 시도하세요.".to_owned(),
-            ),
+            blocked: Some(t("linux.nm_not_loaded").to_owned()),
             ..Default::default()
         };
     };
@@ -547,25 +543,24 @@ pub fn persistent_add_check(state: &PersistentState, spec: &RouteSpec) -> Persis
         Ok(plan) => {
             let mut warnings = Vec::new();
             if plan.creates_file {
-                warnings.push(format!(
-                    "메모리 전용 연결이라 저장하면 디스크에 새 프로필이 생깁니다: {}",
-                    plan.storage_after
+                warnings.push(tf(
+                    "linux.creates_file_warning",
+                    &[("storage", &plan.storage_after)],
                 ));
             }
-            warnings.push(format!(
-                "저장한 뒤 {iface} 에 다시 적용(Reapply)합니다. 이때 {iface} 의 라우트 가운데 \
-                 프로필에 없는 것(지금만 추가한 라우트 등)은 지워집니다.",
-                iface = plan.iface
-            ));
+            warnings.push(tf("linux.reapply_warning", &[("interface", &plan.iface)]));
             PersistentAddCheck {
                 blocked: None,
                 // 새 파일이 생기면 그 위치는 위 경고에 있다.
                 target: Some(if plan.creates_file {
-                    format!("저장할 곳: NetworkManager 프로필 '{}'", plan.profile.id)
+                    tf("linux.save_target_new", &[("profile", &plan.profile.id)])
                 } else {
-                    format!(
-                        "저장 위치: NetworkManager 프로필 '{}' · {}",
-                        plan.profile.id, plan.storage_after
+                    tf(
+                        "linux.save_target",
+                        &[
+                            ("profile", &plan.profile.id),
+                            ("storage", &plan.storage_after),
+                        ],
                     )
                 }),
                 warnings,
@@ -603,14 +598,15 @@ fn spec_route(spec: &RouteSpec) -> NmRoute {
     NmRoute::new(spec.dest, spec.prefix_len, spec.gateway, Some(spec.metric))
 }
 
-fn not_found() -> String {
-    "영구 라우트 삭제 실패: 항목을 NetworkManager 프로필에서 찾지 못했습니다 \
-     (그사이 바뀌었을 수 있습니다). 새로 고친 뒤 다시 시도하세요."
-        .to_owned()
+fn not_found() -> Error {
+    op_failed(
+        "op.persistent_delete",
+        t("linux.persistent_entry_not_found"),
+    )
 }
 
 /// 항목들을 프로필마다 한 번씩 지운다 (`Update2` + `Reapply`, Reapply 가 활성 라우트도 지운다).
-pub fn persistent_remove(entries: &[PersistentEntry]) -> Result<(), String> {
+pub fn persistent_remove(entries: &[PersistentEntry]) -> Result<(), Error> {
     let snap = nm::snapshot()?;
     let mut by_profile: Vec<(String, Vec<NmRoute>)> = Vec::new();
     for entry in entries {
@@ -635,26 +631,26 @@ pub fn persistent_remove(entries: &[PersistentEntry]) -> Result<(), String> {
 
 /// 항목 `old` 를 `spec` 으로 바꾼다. 같은 프로필이면 `Update2` 한 번, 장치(프로필)가 바뀌면 새 프로필에
 /// 먼저 넣고 성공했을 때만 옛 항목을 지운다.
-pub fn persistent_replace(old: &PersistentEntry, spec: &RouteSpec) -> Result<(), String> {
+pub fn persistent_replace(old: &PersistentEntry, spec: &RouteSpec) -> Result<(), Error> {
     let snap = nm::snapshot()?;
     let (profile, route) = snap.resolve(&old.id).ok_or_else(not_found)?;
     let plan = snap
         .plan_add(spec.if_index)
-        .map_err(|e| format!("영구 라우트 저장 실패: {e}"))?;
+        .map_err(|e| op_failed("op.persistent_save", &e))?;
     let new = spec_route(spec);
     if plan.profile.uuid == profile.uuid {
         nm::update_routes(&profile.uuid, std::slice::from_ref(route), &[new], true)?;
     } else {
         nm::update_routes(&plan.profile.uuid, &[], &[new], true)?;
         nm::update_routes(&profile.uuid, std::slice::from_ref(route), &[], false)
-            .map_err(|e| format!("새 프로필에는 저장했지만 {e}"))?;
+            .map_err(|e| e.map(|m| tf("linux.saved_new_profile_but", &[("error", m)])))?;
     }
     Ok(())
 }
 
 /// NM 프로필에 저장된 IPv4 + 게이트웨이 라우트 (공통 모델 모양). NM 이 없으면 빈 목록.
 /// 화면은 프로필 방식([`persistent_groups`])을 쓴다. 이 목록은 레지스트리 모양을 바라는 곳(시험)용이다.
-pub fn persistent_list() -> Result<Vec<PersistentRoute>, String> {
+pub fn persistent_list() -> Result<Vec<PersistentRoute>, Error> {
     if !nm::available() {
         return Ok(Vec::new());
     }
@@ -663,12 +659,12 @@ pub fn persistent_list() -> Result<Vec<PersistentRoute>, String> {
 
 /// 장치(`spec.if_index`)의 활성 NM 프로필에 저장하고 바로 적용한다(`Update2(TO_DISK)` + `Reapply`).
 /// 라우트는 NM 이 설치하므로 netlink 로 따로 넣지 않는다. 같은 대상/게이트웨이 항목이 있으면 교체한다.
-pub fn persistent_add(spec: &RouteSpec) -> Result<(), String> {
+pub fn persistent_add(spec: &RouteSpec) -> Result<(), Error> {
     nm::add_route(spec.if_index, &spec_route(spec), true).map(|_| ())
 }
 
 /// 프로필에서 그 항목을 지우고 바로 적용한다. Windows 와 달리 Reapply 때 NM 이 활성 라우트도 지운다.
-pub fn persistent_delete(entry: &PersistentRoute) -> Result<(), String> {
+pub fn persistent_delete(entry: &PersistentRoute) -> Result<(), Error> {
     let snapshot = nm::snapshot()?;
     let (profile, route) = snapshot.resolve(&entry.value_name).ok_or_else(not_found)?;
     nm::delete_route(&profile.uuid, route).map(|_| ())
@@ -684,13 +680,14 @@ pub fn is_elevated() -> bool {
     helper_client::launch().is_some()
 }
 
-fn not_implemented(what: &str) -> String {
-    format!("{what} 실패: Linux 판에서는 지원하지 않습니다.")
+/// "{작업} 실패 · Linux 판에서는 지원하지 않습니다" (`op` 는 작업 이름의 사전 키).
+fn not_implemented(op: &str) -> Error {
+    op_failed(op, t("linux.not_supported"))
 }
 
 /// Linux 는 화면을 다시 띄우지 않는다 (편집할 때 도우미가 pkexec 인증을 받는다).
-pub fn relaunch_elevated() -> Result<(), String> {
-    Err(not_implemented("관리자 권한으로 다시 시작"))
+pub fn relaunch_elevated() -> Result<(), Error> {
+    Err(not_implemented("op.restart_admin"))
 }
 
 #[cfg(test)]
@@ -1186,7 +1183,7 @@ mod tests {
         assert_eq!(unsaved.blocked, None);
         assert_eq!(
             unsaved.warnings[0],
-            "메모리 전용 연결이라 저장하면 디스크에 새 프로필이 생깁니다: \
+            "메모리 전용 연결이라 영구 라우트로 저장하면 디스크에 새 프로필이 생깁니다: \
              /etc/netplan/90-NM-uuid-Wired connection 1.yaml (netplan, 예상)"
         );
         assert!(unsaved.warnings[1].contains("Reapply"));

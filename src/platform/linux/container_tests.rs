@@ -244,7 +244,7 @@ fn error_codes() {
         (101, "서브넷 밖"),
         (1, "권한이 없습니다"),
     ] {
-        assert!(helper_client::errno_hint(e, "").contains(text), "{e}");
+        assert!(helper_client::errno_hint(e).contains(text), "{e}");
     }
 }
 
@@ -508,7 +508,7 @@ fn platform_edit_and_delete_flows_via_helper() {
     let mut gone = left[0].clone();
     gone.metric = 77; // 없는 라우트
     let runs = helper_runs();
-    let results: Vec<Result<(), String>> = platform::batch(|| {
+    let results: Vec<Result<(), platform::Error>> = platform::batch(|| {
         [&mp4, &gone, &mp6, &nh, left[0]]
             .iter()
             .map(|r| platform::delete_route(r))

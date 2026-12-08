@@ -28,6 +28,8 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::OnceLock;
 
 use super::proto::{self, Request, Response};
+use crate::i18n::{t, tf};
+use crate::platform::Error;
 
 /// .deb 가 도우미를 설치하는 고정 경로 (polkit 정책의 `exec.path` 와 같아야 한다).
 pub const HELPER_PATH: &str = "/usr/lib/routeworker/routeworker-helper";
@@ -119,10 +121,6 @@ pub enum HelperError {
     Canceled,
 }
 
-/// 인증을 취소했을 때 화면에 보일 문구 ("{작업} 실패:" 접두어 없이). 화면(`app.rs`)은 이 문구의 표지
-/// ([`crate::platform::is_auth_canceled`])를 보고 오류가 아닌 안내로 보인다.
-pub const CANCELED_TEXT: &str = "인증을 취소해 라우트를 바꾸지 않았습니다.";
-
 /// 도우미 한 번 실행.
 pub struct Session {
     child: Child,
@@ -147,7 +145,9 @@ impl Session {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| HelperError::Launch(format!("편집 도우미를 실행하지 못했습니다: {e}")))?;
+            .map_err(|e| {
+                HelperError::Launch(tf("helper.launch_failed", &[("error", &e.to_string())]))
+            })?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().map(BufReader::new);
         match stdout {
@@ -157,9 +157,7 @@ impl Session {
                 stdout,
                 dead: None,
             }),
-            None => Err(HelperError::Launch(
-                "편집 도우미의 출력을 열지 못했습니다.".to_owned(),
-            )),
+            None => Err(HelperError::Launch(t("helper.stdout_failed").to_owned())),
         }
     }
 
@@ -168,8 +166,9 @@ impl Session {
         if let Some(reason) = &self.dead {
             return Err(reason.clone());
         }
-        let line = serde_json::to_string(request)
-            .map_err(|e| HelperError::Launch(format!("명령을 만들지 못했습니다: {e}")))?;
+        let line = serde_json::to_string(request).map_err(|e| {
+            HelperError::Launch(tf("helper.request_failed", &[("error", &e.to_string())]))
+        })?;
         let sent = match self.stdin.as_mut() {
             Some(stdin) => writeln!(stdin, "{line}")
                 .and_then(|()| stdin.flush())
@@ -189,7 +188,10 @@ impl Session {
             return Err(reason);
         }
         let response: Response = serde_json::from_str(reply.trim_end()).map_err(|e| {
-            HelperError::Launch(format!("편집 도우미의 응답을 해석하지 못했습니다: {e}"))
+            HelperError::Launch(tf(
+                "helper.reply_parse_failed",
+                &[("error", &e.to_string())],
+            ))
         })?;
         if response.ok {
             Ok(())
@@ -218,13 +220,12 @@ impl Session {
         match status.ok().and_then(|s| s.code()) {
             // pkexec(1): 126 = 인증 창을 닫음, 127 = 인증 실패·권한 없음·에이전트 없음.
             Some(126) => HelperError::Canceled,
-            Some(127) => HelperError::Launch(format!(
-                "권한을 얻지 못했습니다. 인증에 실패했거나 인증 에이전트를 찾지 못했습니다.{detail}"
+            Some(127) => HelperError::Launch(tf("helper.auth_failed", &[("detail", &detail)])),
+            Some(code) => HelperError::Launch(tf(
+                "helper.exited_code",
+                &[("code", &code.to_string()), ("detail", &detail)],
             )),
-            Some(code) => HelperError::Launch(format!(
-                "편집 도우미가 응답 없이 끝났습니다 (종료 코드 {code}).{detail}"
-            )),
-            None => HelperError::Launch(format!("편집 도우미가 응답 없이 끝났습니다.{detail}")),
+            None => HelperError::Launch(tf("helper.exited", &[("detail", &detail)])),
         }
     }
 }
@@ -284,7 +285,7 @@ pub fn call(request: &Request) -> Result<(), HelperError> {
     }
     BATCH.with(|b| {
         let mut b = b.borrow_mut();
-        let state = b.as_mut().expect("배치 상태");
+        let state = b.as_mut().expect("batch state is set inside batch()");
         if matches!(state, BatchState::NotStarted) {
             *state = match launch()
                 .ok_or_else(not_installed)
@@ -304,47 +305,46 @@ pub fn call(request: &Request) -> Result<(), HelperError> {
 
 fn not_installed() -> HelperError {
     if is_appimage() {
-        return HelperError::Launch(
-            "AppImage 판은 라우트를 바꾸지 않습니다 (보기 전용). 편집하려면 .deb 패키지를 설치하세요."
-                .to_owned(),
-        );
+        return HelperError::Launch(t("helper.appimage").to_owned());
     }
-    HelperError::Launch(format!(
-        "편집 도우미({HELPER_PATH})나 pkexec 가 없어 라우트를 바꿀 수 없습니다 (보기 전용)."
-    ))
+    HelperError::Launch(tf("helper.not_installed", &[("path", HELPER_PATH)]))
 }
 
-/// errno → 화면 문구 (docs/LINUX.md 4절의 실측 넷은 따로 안내한다).
-pub fn errno_hint(errno: i32, message: &str) -> String {
-    match errno {
-        17 => "같은 대상·메트릭의 라우트가 이미 있습니다.".to_owned(),
-        3 => "해당 라우트를 찾을 수 없습니다. 이미 지워졌거나 바뀌었을 수 있습니다 (새로 고침 후 다시 시도하세요)."
-            .to_owned(),
-        101 => "게이트웨이가 인터페이스의 서브넷 밖에 있어 도달할 수 없습니다. 게이트웨이와 인터페이스를 확인하세요."
-            .to_owned(),
-        1 => "권한이 없습니다 (라우트를 바꾸려면 관리자 인증이 필요합니다).".to_owned(),
-        2 => "바꿀 라우트를 찾을 수 없습니다 (새로 고침 후 다시 시도하세요).".to_owned(),
-        19 => "인터페이스를 찾을 수 없습니다.".to_owned(),
-        proto::ENOTUNIQ => "같은 대상·메트릭의 라우트가 여럿이라 바꿀 라우트를 정할 수 없습니다.".to_owned(),
-        proto::EINVAL => format!(
-            "매개 변수가 올바르지 않습니다. 대상/게이트웨이/인터페이스 조합을 확인하세요 ({message})."
-        ),
-        _ => message.to_owned(),
-    }
+/// errno → 화면 문구 (docs/LINUX.md 4절의 실측 넷은 따로 안내한다). 도우미가 보낸 영어 원문은 여기에 넣지
+/// 않는다(화면은 툴팁에만 보인다, [`error_text`]). 모르는 errno 는 뭉뚱그린 문구다.
+pub fn errno_hint(errno: i32) -> String {
+    let key = match errno {
+        17 => "helper.errno_exists",
+        3 => "helper.errno_not_found",
+        101 => "helper.errno_unreachable",
+        1 => "helper.errno_perm",
+        2 => "helper.errno_noent",
+        19 => "helper.errno_nodev",
+        proto::ENOTUNIQ => "helper.errno_notuniq",
+        proto::EINVAL => "helper.errno_inval",
+        _ => "helper.errno_other",
+    };
+    t(key).to_owned()
 }
 
-/// 도우미 오류 → "{작업} 실패: {안내} (오류 N)" (Windows 판 문구 모양과 같다).
-/// 인증 취소는 실패가 아니므로 접두어 없이 [`CANCELED_TEXT`] 만 돌려준다.
-pub fn error_text(what: &str, error: &HelperError) -> String {
+/// 도우미 오류 → "{작업} 실패 · {안내} (오류 N)" (Windows 판 문구 모양과 같다). `op` 는 작업 이름의 사전 키.
+/// errno 오류는 도우미의 영어 원문을 툴팁용 원문으로 단다.
+/// 인증 취소는 실패가 아니므로 접두어 없이 `error.auth_canceled` 만, 인증 취소 종류로 돌려준다.
+pub fn error_text(op: &str, error: &HelperError) -> Error {
     match error {
-        HelperError::Errno { errno, message } => {
-            format!(
-                "{what} 실패: {} (오류 {errno})",
-                errno_hint(*errno, message)
-            )
+        HelperError::Errno { errno, message } => Error::failed(tf(
+            "error.op_failed_code",
+            &[
+                ("op", t(op)),
+                ("reason", &errno_hint(*errno)),
+                ("code", &errno.to_string()),
+            ],
+        ))
+        .with_detail(message.as_str()),
+        HelperError::Launch(reason) => {
+            Error::failed(tf("error.op_failed", &[("op", t(op)), ("reason", reason)]))
         }
-        HelperError::Launch(reason) => format!("{what} 실패: {reason}"),
-        HelperError::Canceled => CANCELED_TEXT.to_owned(),
+        HelperError::Canceled => Error::canceled(t("error.auth_canceled")),
     }
 }
 
@@ -359,28 +359,45 @@ mod tests {
             message: "x".to_owned(),
         };
         assert_eq!(
-            error_text("라우트 추가", &e(17)),
-            "라우트 추가 실패: 같은 대상·메트릭의 라우트가 이미 있습니다. (오류 17)"
+            error_text("op.add_route", &e(17)),
+            "라우트 추가 실패 · 같은 목적지·메트릭의 라우트가 이미 있습니다 (오류 17)"
         );
-        assert!(error_text("라우트 삭제", &e(3)).contains("찾을 수 없습니다"));
-        assert!(error_text("라우트 추가", &e(101)).contains("서브넷 밖"));
-        assert!(error_text("라우트 추가", &e(1)).contains("권한이 없습니다"));
-        assert!(error_text("라우트 추가", &e(22)).contains("(x)"));
-        // 인증 취소: "실패" 접두어도 pkexec 원문도 없이 안내 문구만 (추가·삭제·변경 모두 같다).
-        for what in ["라우트 추가", "라우트 삭제", "라우트 변경"] {
-            assert_eq!(
-                error_text(what, &HelperError::Canceled),
-                "인증을 취소해 라우트를 바꾸지 않았습니다."
-            );
+        assert!(error_text("op.delete_route", &e(3)).contains("찾을 수 없습니다"));
+        assert!(error_text("op.add_route", &e(101)).contains("서브넷 밖"));
+        assert!(error_text("op.add_route", &e(1)).contains("권한이 없습니다"));
+        // 도우미의 영어 원문은 문구에 넣지 않고 툴팁용 원문으로만 둔다.
+        let inval = error_text("op.add_route", &e(22));
+        assert!(
+            inval.contains("매개 변수") && !inval.contains("x)"),
+            "{inval}"
+        );
+        assert_eq!(inval.detail(), Some("x"));
+        assert!(error_text("op.add_route", &e(999)).contains("편집 도우미"));
+        // 인증 취소: "실패" 접두어도 pkexec 원문도 없이 안내 문구만 (추가·삭제·변경 모두 같다), 종류로 가린다.
+        for op in ["op.add_route", "op.delete_route", "op.change_route"] {
+            let canceled = error_text(op, &HelperError::Canceled);
+            assert_eq!(canceled, "인증을 취소해 라우트를 바꾸지 않았습니다");
+            assert!(canceled.is_auth_canceled());
         }
-        assert!(crate::platform::is_auth_canceled(CANCELED_TEXT));
         // 권한 없음(127)·그 밖의 오류는 그대로 실패로 보인다.
         let denied = error_text(
-            "라우트 추가",
-            &HelperError::Launch("권한을 얻지 못했습니다.".to_owned()),
+            "op.add_route",
+            &HelperError::Launch("권한을 얻지 못했습니다".to_owned()),
         );
-        assert_eq!(denied, "라우트 추가 실패: 권한을 얻지 못했습니다.");
-        assert!(!crate::platform::is_auth_canceled(&denied));
+        assert_eq!(denied, "라우트 추가 실패 · 권한을 얻지 못했습니다");
+        assert!(!denied.is_auth_canceled());
+        // 영어 화면에서도 종류는 같다 (문구의 글자로 가리지 않는다).
+        let _en = crate::i18n::test_lang(crate::i18n::Lang::En);
+        let canceled = error_text("op.add_route", &HelperError::Canceled);
+        assert_eq!(
+            canceled,
+            "Authentication was canceled, so no route was changed"
+        );
+        assert!(canceled.is_auth_canceled());
+        assert_eq!(
+            error_text("op.add_route", &e(17)),
+            "Could not add the route · A route with the same destination and metric already exists (error 17)"
+        );
     }
 
     /// pkexec 종료 코드 126 은 취소, 127 은 권한 없음으로 구분한다 (가짜 pkexec 대신 종료 코드만 내는 스크립트).

@@ -19,7 +19,10 @@ use zbus::names::{BusName, InterfaceName};
 use zbus::proxy::{CacheProperties, MethodFlags};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Str, Value};
 
+use crate::i18n::{t, tf};
 use crate::model::{PersistentRoute, prefix_to_mask_v4};
+use crate::platform::Error;
+use crate::text;
 
 const NM_BUS: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
@@ -112,13 +115,15 @@ impl NmRoute {
     /// 게이트웨이 칸에 보일 문구.
     pub fn next_hop_text(&self) -> String {
         self.next_hop
-            .map_or_else(|| "on-link".to_owned(), |ip| ip.to_string())
+            .map_or_else(|| text::ON_LINK_LOWER.to_owned(), |ip| ip.to_string())
     }
 
     /// 메트릭 칸에 보일 문구.
     pub fn metric_text(&self) -> String {
-        self.metric
-            .map_or_else(|| "기본값".to_owned(), |m| m.to_string())
+        self.metric.map_or_else(
+            || t("persistent.metric_default_inline").to_owned(),
+            |m| m.to_string(),
+        )
     }
 
     /// 대상·다음 홉·테이블이 같은가 (Windows 영구 라우트의 "같은 항목이면 교체" 규칙. 메트릭·속성은 보지 않는다).
@@ -230,14 +235,17 @@ impl ProfileStorage {
     /// "저장 위치" 칸에 보일 문구.
     pub fn text(&self) -> String {
         match self {
-            ProfileStorage::Memory => "메모리 전용 (저장 안 됨)".to_owned(),
+            ProfileStorage::Memory => t("nm.storage_in_memory").to_owned(),
             ProfileStorage::Netplan {
                 yaml: Some(yaml), ..
             } => format!("{} (netplan)", yaml.display()),
             ProfileStorage::Netplan {
                 yaml: None,
                 generated,
-            } => format!("netplan 설정 /etc/netplan/ ({})", generated.display()),
+            } => tf(
+                "nm.storage_netplan_dir",
+                &[("file", &generated.display().to_string())],
+            ),
             ProfileStorage::File(path) => path.display().to_string(),
         }
     }
@@ -381,33 +389,21 @@ impl NmSnapshot {
     /// 장치 `ifindex` 에 영구 라우트를 넣을 때 어느 프로필에 들어가는지와, 확인 창에 알릴 것.
     /// 넣을 수 없으면 그 이유(화면 문구).
     pub fn plan_add(&self, ifindex: u32) -> Result<AddPlan, String> {
-        let dev = self.device_by_ifindex(ifindex).ok_or_else(|| {
-            "이 장치는 NetworkManager 가 모르는 장치입니다. 영구 라우트를 저장할 수 없습니다."
-                .to_owned()
-        })?;
+        let dev = self
+            .device_by_ifindex(ifindex)
+            .ok_or_else(|| t("nm.unknown_device").to_owned())?;
         if !dev.managed {
-            return Err(format!(
-                "{} 은(는) NetworkManager 가 관리하지 않는 장치입니다 (systemd-networkd, ifupdown 등). \
-                 영구 라우트를 저장할 수 없습니다.",
-                dev.iface
-            ));
+            return Err(tf("nm.unmanaged_device", &[("interface", &dev.iface)]));
         }
         let profile = dev
             .active_profile
             .as_deref()
             .and_then(|p| self.profile_by_path(p))
-            .ok_or_else(|| {
-                format!(
-                    "{} 에 활성 연결 프로필이 없습니다. 연결을 먼저 활성화하세요.",
-                    dev.iface
-                )
-            })?;
+            .ok_or_else(|| tf("nm.no_active_profile", &[("interface", &dev.iface)]))?;
         if profile.is_external() {
-            return Err(format!(
-                "{} 은(는) NetworkManager 밖에서 설정된 장치입니다(외부 연결 '{}'). 이 연결을 저장하면 \
-                 NetworkManager 가 장치를 내리고 주소·라우트를 지우므로 영구 저장을 막습니다. \
-                 NetworkManager 프로필로 연결한 뒤 다시 시도하세요.",
-                dev.iface, profile.id
+            return Err(tf(
+                "nm.external_blocked",
+                &[("interface", &dev.iface), ("connection", &profile.id)],
             ));
         }
         let creates_file = profile.unsaved;
@@ -438,10 +434,11 @@ impl NmSnapshot {
             .iter()
             .any(|p| matches!(&p.storage, ProfileStorage::File(f) if f.starts_with(KEYFILE_DIR)));
         match (netplan_seen, keyfile_seen) {
-            (true, _) => format!("{netplan} (netplan, 예상)"),
-            (false, true) => format!("{KEYFILE_DIR}/ (keyfile, 예상)"),
-            (false, false) => format!(
-                "디스크의 새 프로필 파일 (Ubuntu 23.10 이후: {netplan}, 그 밖: {KEYFILE_DIR}/)"
+            (true, _) => tf("nm.storage_netplan_predicted", &[("path", &netplan)]),
+            (false, true) => tf("nm.storage_keyfile_predicted", &[("dir", KEYFILE_DIR)]),
+            (false, false) => tf(
+                "nm.storage_predicted_either",
+                &[("netplan", &netplan), ("keyfile_dir", KEYFILE_DIR)],
             ),
         }
     }
@@ -506,7 +503,7 @@ fn section_name(ipv4: bool) -> &'static str {
 }
 
 fn family_text(ipv4: bool) -> &'static str {
-    if ipv4 { "IPv4" } else { "IPv6" }
+    if ipv4 { text::IPV4 } else { text::IPV6 }
 }
 
 /// variant 안의 variant 를 벗긴다.
@@ -564,7 +561,7 @@ fn raw_route_data(section: &HashMap<String, OwnedValue>) -> Result<Vec<RawEntry>
     let Some(value) = section.get("route-data") else {
         return Ok(Vec::new());
     };
-    let bad = || "NetworkManager 설정의 route-data 형식이 올바르지 않습니다.".to_owned();
+    let bad = || t("nm.route_data_invalid").to_owned();
     let Value::Array(array) = unwrap_variant(value) else {
         return Err(bad());
     };
@@ -588,7 +585,7 @@ fn raw_route_data(section: &HashMap<String, OwnedValue>) -> Result<Vec<RawEntry>
 
 fn raw_to_value(entries: Vec<RawEntry>) -> Result<OwnedValue, String> {
     OwnedValue::try_from(Value::from(entries))
-        .map_err(|e| format!("route-data 를 만들지 못했습니다: {e}"))
+        .map_err(|e| tf("nm.route_data_build_failed", &[("error", &e.to_string())]))
 }
 
 /// 프로필 설정의 라우트 (IPv4 다음 IPv6). 해석할 수 없는 항목은 건너뛴다.
@@ -616,20 +613,14 @@ pub fn edit_route_data(
     replace_same_target: bool,
 ) -> Result<Settings, String> {
     if let Some(r) = add.iter().find(|r| !r.attrs.is_empty()) {
-        return Err(format!(
-            "속성이 있는 라우트({})는 추가할 수 없습니다.",
-            r.dest_text()
-        ));
+        return Err(tf("nm.attrs_not_addable", &[("target", &r.dest_text())]));
     }
     for ipv4 in [true, false] {
         let removes: Vec<&NmRoute> = remove.iter().filter(|r| r.is_ipv4() == ipv4).collect();
         let adds: Vec<&NmRoute> = add.iter().filter(|r| r.is_ipv4() == ipv4).collect();
         let Some(section) = settings.get_mut(section_name(ipv4)) else {
             if !removes.is_empty() || !adds.is_empty() {
-                return Err(format!(
-                    "이 프로필에는 {} 설정이 없습니다.",
-                    family_text(ipv4)
-                ));
+                return Err(tf("nm.no_family_section", &[("family", family_text(ipv4))]));
             }
             continue;
         };
@@ -640,10 +631,9 @@ pub fn edit_route_data(
         if !adds.is_empty() {
             let method = section.get("method").and_then(|v| str_of(v));
             if let Some(m @ ("disabled" | "ignore")) = method.as_deref() {
-                return Err(format!(
-                    "이 프로필은 {}를 쓰지 않습니다 (method={m}). {} 라우트를 저장할 수 없습니다.",
-                    family_text(ipv4),
-                    family_text(ipv4)
+                return Err(tf(
+                    "nm.family_disabled",
+                    &[("family", family_text(ipv4)), ("method", m)],
                 ));
             }
         }
@@ -653,10 +643,9 @@ pub fn edit_route_data(
                 .iter()
                 .position(|raw| NmRoute::from_raw(raw).as_ref() == Some(target))
                 .ok_or_else(|| {
-                    format!(
-                        "삭제할 라우트 {} 가 프로필에 없습니다 (다른 곳에서 바뀌었을 수 있습니다). \
-                         새로 고친 뒤 다시 시도하세요.",
-                        target.dest_text()
+                    tf(
+                        "nm.remove_not_in_profile",
+                        &[("target", &target.dest_text())],
                     )
                 })?;
             entries.remove(pos);
@@ -669,11 +658,13 @@ pub fn edit_route_data(
                 .iter()
                 .any(|raw| NmRoute::from_raw(raw).is_some_and(|r| r.same_key(new)))
             {
-                return Err(format!(
-                    "같은 라우트 {} (게이트웨이 {}, 메트릭 {})가 이미 프로필에 있습니다.",
-                    new.dest_text(),
-                    new.next_hop_text(),
-                    new.metric_text()
+                return Err(tf(
+                    "nm.duplicate_in_profile",
+                    &[
+                        ("target", &new.dest_text()),
+                        ("gateway", &new.next_hop_text()),
+                        ("metric", &new.metric_text()),
+                    ],
                 ));
             }
             entries.push(new.to_raw());
@@ -694,49 +685,57 @@ fn drop_legacy_keys(section: &mut HashMap<String, OwnedValue>) {
 // 오류 문구
 // ---------------------------------------------------------------------------
 
-/// D-Bus 오류 이름(끝부분)과 NM 의 원문으로 화면 문구를 만든다 (순수 함수).
-pub fn error_text(op: &str, name: Option<&str>, detail: &str) -> String {
+/// D-Bus 오류 이름(끝부분)과 NM 의 원문으로 화면 문구를 만든다 (순수 함수). `op` 는 작업 이름(이미 화면 언어).
+///
+/// 인증 거부(인증 창을 닫은 경우 포함)는 pkexec 취소와 같은 인증 취소 종류다 (경고색, PM 답 2).
+pub fn error_text(op: &str, name: Option<&str>, detail: &str) -> Error {
     let short = name.map(|n| n.rsplit('.').next().unwrap_or(n));
+    let mut canceled = false;
     let reason = match short {
-        Some("NotAuthorized" | "PermissionDenied" | "AccessDenied" | "AuthFailed" | "NotAllowed") => {
-            "권한이 없습니다. NetworkManager 가 관리자 인증을 거부했습니다 \
-             (인증 창을 취소했거나, 이 사용자에게 네트워크 설정을 바꿀 권한이 없습니다)."
-                .to_owned()
+        Some(
+            "NotAuthorized" | "PermissionDenied" | "AccessDenied" | "AuthFailed" | "NotAllowed",
+        ) => {
+            canceled = true;
+            t("nm.err_not_authorized").to_owned()
         }
         Some(
             "MissingSetting" | "MissingProperty" | "InvalidSetting" | "InvalidProperty"
             | "InvalidConnection" | "SettingNotFound" | "PropertyNotFound" | "InvalidArguments"
             | "InvalidArgument",
-        ) => format!("NetworkManager 가 연결 설정을 받아들이지 않았습니다 ({detail})."),
-        Some("ReadOnlyConnection") => "이 연결 프로필은 읽기 전용이라 바꿀 수 없습니다.".to_owned(),
-        Some("VersionIdMismatch") => {
-            "다른 프로그램이 같은 연결을 동시에 바꿨습니다. 새로 고친 뒤 다시 시도하세요.".to_owned()
-        }
+        ) => tf("nm.err_invalid_setting", &[("detail", detail)]),
+        Some("ReadOnlyConnection") => t("nm.err_read_only").to_owned(),
+        Some("VersionIdMismatch") => t("nm.err_version_mismatch").to_owned(),
         Some("UnknownConnection" | "UnknownObject" | "UnknownMethod" | "UnknownDevice") => {
-            "연결 프로필이나 장치를 찾지 못했습니다 (그사이 지워졌을 수 있습니다). 새로 고친 뒤 다시 시도하세요."
-                .to_owned()
+            t("nm.err_unknown").to_owned()
         }
-        Some("NotActive" | "ConnectionNotActive") => {
-            "장치에 활성 연결이 없어 바로 적용하지 못했습니다. 연결을 활성화하면 적용됩니다.".to_owned()
-        }
-        Some("IncompatibleConnection") => format!(
-            "다시 적용(Reapply)할 수 없는 변경이 프로필에 있습니다. 연결을 다시 활성화하면 적용됩니다 ({detail})."
-        ),
+        Some("NotActive" | "ConnectionNotActive") => t("nm.err_not_active").to_owned(),
+        Some("IncompatibleConnection") => tf("nm.err_incompatible", &[("detail", detail)]),
         Some("ServiceUnknown" | "NameHasNoOwner" | "Disconnected") => {
-            "NetworkManager 가 실행 중이 아닙니다.".to_owned()
+            t("nm.err_not_running").to_owned()
         }
-        Some("NoReply" | "Timeout" | "TimedOut") => {
-            "NetworkManager 가 응답하지 않습니다 (인증 창이 오래 열려 있었을 수 있습니다).".to_owned()
-        }
+        Some("NoReply" | "Timeout" | "TimedOut") => t("nm.err_no_reply").to_owned(),
         _ => match name {
             Some(n) => format!("{detail} ({n})"),
             None => detail.to_owned(),
         },
     };
-    format!("{op} 실패: {reason}")
+    let message = tf("error.op_failed", &[("op", op), ("reason", &reason)]);
+    if canceled {
+        Error::canceled(message)
+    } else {
+        Error::failed(message)
+    }
 }
 
-fn dbus_error(op: &str, e: &zbus::Error) -> String {
+/// "{작업} 실패 · {이유}" (`op_key` 는 작업 이름의 사전 키).
+fn op_failed(op_key: &str, reason: &str) -> Error {
+    Error::failed(tf(
+        "error.op_failed",
+        &[("op", t(op_key)), ("reason", reason)],
+    ))
+}
+
+fn dbus_error(op: &str, e: &zbus::Error) -> Error {
     use zbus::DBusError as _;
     match e {
         zbus::Error::MethodError(name, detail, _) => {
@@ -754,7 +753,7 @@ fn dbus_error(op: &str, e: &zbus::Error) -> String {
     }
 }
 
-fn fdo_error(op: &str, e: zbus::fdo::Error) -> String {
+fn fdo_error(op: &str, e: zbus::fdo::Error) -> Error {
     dbus_error(op, &zbus::Error::FDO(Box::new(e)))
 }
 
@@ -762,10 +761,10 @@ fn fdo_error(op: &str, e: zbus::fdo::Error) -> String {
 // D-Bus 호출
 // ---------------------------------------------------------------------------
 
-fn connect(timeout: Duration) -> Result<Connection, String> {
+fn connect(timeout: Duration) -> Result<Connection, Error> {
     zbus::blocking::connection::Builder::system()
         .and_then(|b| b.method_timeout(timeout).build())
-        .map_err(|e| dbus_error("시스템 D-Bus 연결", &e))
+        .map_err(|e| dbus_error(t("op.dbus_connect"), &e))
 }
 
 fn nm_running(conn: &Connection) -> bool {
@@ -790,12 +789,8 @@ fn proxy<'a>(
         .build()
 }
 
-fn props(
-    conn: &Connection,
-    path: &str,
-    iface: &str,
-) -> Result<HashMap<String, OwnedValue>, String> {
-    let op = "NetworkManager 조회";
+fn props(conn: &Connection, path: &str, iface: &str) -> Result<HashMap<String, OwnedValue>, Error> {
+    let op = t("op.nm_read");
     let p = zbus::blocking::proxy::Builder::<PropertiesProxy>::new(conn)
         .destination(NM_BUS)
         .and_then(|b| b.path(path))
@@ -861,8 +856,8 @@ pub fn device_managed_by_nm(ifindex: u32) -> Option<bool> {
         .map(|d| d.managed)
 }
 
-fn load_devices(conn: &Connection) -> Result<Vec<NmDevice>, String> {
-    let op = "NetworkManager 장치 조회";
+fn load_devices(conn: &Connection) -> Result<Vec<NmDevice>, Error> {
+    let op = t("op.nm_read_devices");
     let paths: Vec<OwnedObjectPath> = proxy(conn, NM_PATH, NM_IFACE)
         .and_then(|p| p.call("GetDevices", &()))
         .map_err(|e| dbus_error(op, &e))?;
@@ -902,8 +897,8 @@ fn get_settings(conn: &Connection, path: &str) -> zbus::Result<Settings> {
     proxy(conn, path, CONN_IFACE)?.call("GetSettings", &())
 }
 
-fn load_profiles(conn: &Connection, devices: &[NmDevice]) -> Result<Vec<NmProfile>, String> {
-    let op = "NetworkManager 연결 프로필 조회";
+fn load_profiles(conn: &Connection, devices: &[NmDevice]) -> Result<Vec<NmProfile>, Error> {
+    let op = t("op.nm_read_profiles");
     let paths: Vec<OwnedObjectPath> = proxy(conn, SETTINGS_PATH, SETTINGS_IFACE)
         .and_then(|p| p.call("ListConnections", &()))
         .map_err(|e| dbus_error(op, &e))?;
@@ -960,10 +955,10 @@ fn netplan_nm_yaml_exists() -> bool {
 }
 
 /// 장치와 프로필을 모두 읽는다 (권한 필요 없음).
-pub fn snapshot() -> Result<NmSnapshot, String> {
+pub fn snapshot() -> Result<NmSnapshot, Error> {
     let conn = connect(READ_TIMEOUT)?;
     if !nm_running(&conn) {
-        return Err("NetworkManager 조회 실패: NetworkManager 가 실행 중이 아닙니다.".to_owned());
+        return Err(op_failed("op.nm_read", t("nm.err_not_running")));
     }
     let devices = load_devices(&conn)?;
     let profiles = load_profiles(&conn, &devices)?;
@@ -986,12 +981,12 @@ pub fn update_routes(
     remove: &[NmRoute],
     add: &[NmRoute],
     replace_same_target: bool,
-) -> Result<EditOutcome, String> {
-    let op = if add.is_empty() {
-        "영구 라우트 삭제"
+) -> Result<EditOutcome, Error> {
+    let op = t(if add.is_empty() {
+        "op.persistent_delete"
     } else {
-        "영구 라우트 저장"
-    };
+        "op.persistent_save"
+    });
     let conn = connect(WRITE_TIMEOUT)?;
     let path: OwnedObjectPath = proxy(&conn, SETTINGS_PATH, SETTINGS_IFACE)
         .and_then(|p| p.call("GetConnectionByUuid", &(uuid,)))
@@ -1000,15 +995,14 @@ pub fn update_routes(
     let p = props(&conn, &path, CONN_IFACE)?;
     let flags = p.get("Flags").and_then(|v| u32_of(v)).unwrap_or(0);
     let unsaved = p.get("Unsaved").and_then(|v| bool_of(v)).unwrap_or(false);
+    let failed =
+        |reason: &str| Error::failed(tf("error.op_failed", &[("op", op), ("reason", reason)]));
     if flags & FLAG_EXTERNAL != 0 {
-        return Err(format!(
-            "{op} 실패: NetworkManager 밖에서 설정된 장치의 외부 연결이라 저장하지 않습니다 \
-             (저장하면 NetworkManager 가 장치를 내립니다)."
-        ));
+        return Err(failed(t("nm.external_refused")));
     }
     let settings = get_settings(&conn, &path).map_err(|e| dbus_error(op, &e))?;
     let new = edit_route_data(settings, remove, add, replace_same_target)
-        .map_err(|e| format!("{op} 실패: {e}"))?;
+        .map_err(|e| failed(e.as_str()))?;
     let to_disk = !(unsaved && add.is_empty());
     let update_flags = if to_disk {
         UPDATE2_TO_DISK
@@ -1031,7 +1025,9 @@ pub fn update_routes(
         created_file: to_disk && unsaved,
         reapplied: Vec::new(),
     };
-    let devices = load_devices(&conn).map_err(|e| format!("프로필은 저장했지만 {e}"))?;
+    // 프로필은 이미 저장했다: "NetworkManager 프로필에 저장했습니다 · {오류}".
+    let saved_but = |e: Error| e.map(|m| tf("nm.profile_saved_but", &[("error", m)]));
+    let devices = load_devices(&conn).map_err(saved_but)?;
     for dev in devices
         .iter()
         .filter(|d| d.active_profile.as_deref() == Some(path.as_str()))
@@ -1046,10 +1042,10 @@ pub fn update_routes(
                 )
             })
             .map_err(|e| {
-                format!(
-                    "프로필은 저장했지만 {}",
-                    dbus_error(&format!("{} 에 바로 적용", dev.iface), &e)
-                )
+                saved_but(dbus_error(
+                    &tf("op.apply_now", &[("interface", &dev.iface)]),
+                    &e,
+                ))
             })?;
         outcome.reapplied.push(dev.iface.clone());
     }
@@ -1062,10 +1058,10 @@ pub fn add_route(
     ifindex: u32,
     route: &NmRoute,
     replace_same_target: bool,
-) -> Result<EditOutcome, String> {
+) -> Result<EditOutcome, Error> {
     let plan = snapshot()?
         .plan_add(ifindex)
-        .map_err(|e| format!("영구 라우트 저장 실패: {e}"))?;
+        .map_err(|e| op_failed("op.persistent_save", &e))?;
     update_routes(
         &plan.profile.uuid,
         &[],
@@ -1075,7 +1071,7 @@ pub fn add_route(
 }
 
 /// 프로필 `uuid` 에서 정확히 그 항목 하나를 지운다.
-pub fn delete_route(uuid: &str, route: &NmRoute) -> Result<EditOutcome, String> {
+pub fn delete_route(uuid: &str, route: &NmRoute) -> Result<EditOutcome, Error> {
     update_routes(uuid, std::slice::from_ref(route), &[], false)
 }
 
@@ -1455,9 +1451,11 @@ mod tests {
             "Insufficient privileges",
         );
         assert!(
-            denied.starts_with("영구 라우트 저장 실패: 권한이 없습니다"),
+            denied.starts_with("영구 라우트 저장 실패 · 권한이 없습니다"),
             "{denied}"
         );
+        // 인증 거부(인증 창 취소 포함)는 pkexec 취소와 같은 종류다 (경고색).
+        assert!(denied.is_auth_canceled());
         assert_eq!(
             error_text(
                 "x",
@@ -1527,9 +1525,11 @@ mod tests {
         // 모르는 오류는 원문과 이름을 그대로 보인다.
         assert_eq!(
             error_text("x", Some("org.example.Weird"), "boom"),
-            "x 실패: boom (org.example.Weird)"
+            "x 실패 · boom (org.example.Weird)"
         );
-        assert_eq!(error_text("x", None, "boom"), "x 실패: boom");
+        let other = error_text("x", None, "boom");
+        assert_eq!(other, "x 실패 · boom");
+        assert!(!other.is_auth_canceled());
     }
 
     fn profile(

@@ -4,7 +4,9 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use crate::i18n::{t, tf};
 use crate::platform;
+use crate::text;
 
 /// 라우트를 식별하는 키 (대상 프리픽스 + 다음 홉 + 인터페이스 + OS 별 부분).
 ///
@@ -42,13 +44,13 @@ pub enum RouteKind {
 impl RouteKind {
     pub fn text(self) -> String {
         match self {
-            RouteKind::RouterAdvert => "RA".to_owned(),
-            RouteKind::Dhcp => "DHCP".to_owned(),
-            RouteKind::System => "시스템".to_owned(),
-            RouteKind::Static => "정적".to_owned(),
-            RouteKind::Manual => "수동".to_owned(),
-            RouteKind::Icmp => "ICMP".to_owned(),
-            RouteKind::Other(p) => format!("기타({p})"),
+            RouteKind::RouterAdvert => text::KIND_RA.to_owned(),
+            RouteKind::Dhcp => text::KIND_DHCP.to_owned(),
+            RouteKind::System => t("kind.system").to_owned(),
+            RouteKind::Static => t("kind.static").to_owned(),
+            RouteKind::Manual => t("kind.manual").to_owned(),
+            RouteKind::Icmp => text::KIND_ICMP.to_owned(),
+            RouteKind::Other(p) => tf("kind.other", &[("code", &p.to_string())]),
         }
     }
 }
@@ -141,10 +143,10 @@ impl Interface {
         })
     }
 
-    /// 콤보박스 등에 쓰는 표시 이름.
+    /// 콤보박스 등에 쓰는 표시 이름: "{별칭} · {IPv4} [#{번호}]" (두 언어 같음).
     pub fn label(&self) -> String {
         match self.first_ipv4() {
-            Some(ip) => format!("{} — {} [#{}]", self.alias, ip, self.index),
+            Some(ip) => format!("{}{}{} [#{}]", self.alias, text::SEP, ip, self.index),
             None => format!("{} [#{}]", self.alias, self.index),
         }
     }
@@ -248,7 +250,7 @@ pub fn parse_destination(dest: &str, mask: &str) -> Result<(IpAddr, u8), String>
     let dest = dest.trim();
     let mask = mask.trim();
     if dest.is_empty() {
-        return Err("대상 네트워크를 입력하세요.".to_owned());
+        return Err(t("form.err_destination_empty").to_owned());
     }
 
     let (addr_part, slash_prefix) = match dest.split_once('/') {
@@ -257,11 +259,11 @@ pub fn parse_destination(dest: &str, mask: &str) -> Result<(IpAddr, u8), String>
     };
     let ip: IpAddr = addr_part
         .parse()
-        .map_err(|_| format!("대상 주소 '{addr_part}'의 형식이 올바르지 않습니다."))?;
+        .map_err(|_| tf("form.err_destination_invalid", &[("address", addr_part)]))?;
 
     let prefix_len = match (slash_prefix, mask.is_empty()) {
         (Some(_), false) => {
-            return Err("대상에 /프리픽스를 썼다면 넷마스크 칸은 비워 두세요.".to_owned());
+            return Err(t("form.err_prefix_with_mask").to_owned());
         }
         (Some(p), true) => parse_prefix_len(p, ip)?,
         (None, true) => max_prefix(ip),
@@ -271,11 +273,11 @@ pub fn parse_destination(dest: &str, mask: &str) -> Result<(IpAddr, u8), String>
             } else if ip.is_ipv4() {
                 let m: Ipv4Addr = mask
                     .parse()
-                    .map_err(|_| format!("넷마스크 '{mask}'의 형식이 올바르지 않습니다."))?;
+                    .map_err(|_| tf("form.err_netmask_invalid", &[("mask", mask)]))?;
                 mask_to_prefix_v4(m)
-                    .ok_or_else(|| format!("넷마스크 '{mask}'는 연속된 비트 마스크가 아닙니다."))?
+                    .ok_or_else(|| tf("form.err_netmask_not_contiguous", &[("mask", mask)]))?
             } else {
-                return Err("IPv6는 프리픽스 길이(0~128)로 입력하세요.".to_owned());
+                return Err(t("form.err_ipv6_prefix_only").to_owned());
             }
         }
     };
@@ -288,7 +290,7 @@ fn parse_prefix_len(text: &str, ip: IpAddr) -> Result<u8, String> {
     text.parse::<u8>()
         .ok()
         .filter(|n| *n <= max)
-        .ok_or_else(|| format!("프리픽스 길이는 0~{max} 사이여야 합니다."))
+        .ok_or_else(|| tf("form.err_prefix_range", &[("max", &max.to_string())]))
 }
 
 /// 게이트웨이 입력을 해석한다. 비어 있거나 `0.0.0.0`/`::`이면 on-link(`None`).
@@ -299,9 +301,9 @@ pub fn parse_gateway(text: &str, dest: IpAddr) -> Result<Option<IpAddr>, String>
     }
     let gw: IpAddr = text
         .parse()
-        .map_err(|_| format!("게이트웨이 '{text}'의 형식이 올바르지 않습니다."))?;
+        .map_err(|_| tf("form.err_gateway_invalid", &[("gateway", text)]))?;
     if gw.is_ipv4() != dest.is_ipv4() {
-        return Err("대상과 게이트웨이의 IP 버전(IPv4/IPv6)이 다릅니다.".to_owned());
+        return Err(t("form.err_family_mismatch").to_owned());
     }
     Ok((!gw.is_unspecified()).then_some(gw))
 }

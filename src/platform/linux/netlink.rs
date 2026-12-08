@@ -213,7 +213,10 @@ impl Netlink {
             let mut offset = 0;
             while offset < data.len() {
                 let msg = NetlinkMessage::<RouteNetlinkMessage>::deserialize(&data[offset..])
-                    .map_err(|e| io::Error::other(format!("netlink 응답 해석 실패: {e}")))?;
+                    // 도우미와 함께 쓰는 파일이라 사전이 없다. 원문(영어)으로 두고 화면이 작업 이름을 붙인다.
+                    .map_err(|e| {
+                        io::Error::other(format!("could not parse the netlink reply: {e}"))
+                    })?;
                 let len = msg.header.length as usize;
                 // 다른 요청의 응답(이론상 없음)은 건너뛴다.
                 if msg.header.sequence_number == seq {

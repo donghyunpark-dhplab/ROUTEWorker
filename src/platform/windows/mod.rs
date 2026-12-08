@@ -8,10 +8,12 @@ mod route;
 use std::net::IpAddr;
 
 use super::{
-    CommandStyle, EditMode, PersistentAddCheck, PersistentEntry, PersistentGroup, PersistentMode,
-    PlatformCaps, RouteNotes,
+    CommandStyle, EditMode, Error, PersistentAddCheck, PersistentEntry, PersistentGroup,
+    PersistentMode, PlatformCaps, RouteNotes,
 };
+use crate::i18n::{t, tf};
 use crate::model::{PersistentRoute, Route, RouteSpec, prefix_to_mask_v4};
+use crate::text;
 
 pub use elevate::{is_elevated, relaunch_as_admin as relaunch_elevated};
 pub use route::{add_route, delete_route, list_interfaces, list_routes};
@@ -33,7 +35,7 @@ pub fn spec_key_part(_spec: &RouteSpec) -> KeyPart {
 
 pub fn caps() -> PlatformCaps {
     PlatformCaps {
-        os_name: "Windows",
+        os_name: text::OS_WINDOWS,
         interface_metric: true,
         persistent: true,
         edit_mode: EditMode::RelaunchElevated,
@@ -48,7 +50,7 @@ pub fn caps() -> PlatformCaps {
 
 /// v0.2.1 의 `App::apply_form` 편집 순서 그대로: 키가 같으면 메트릭만 바꾸고(`SetIpForwardEntry2`),
 /// 키가 바뀌면 새 라우트를 먼저 만들고 성공했을 때만 기존 것을 지운다.
-pub fn edit_route(old: &Route, spec: &RouteSpec) -> Result<(), String> {
+pub fn edit_route(old: &Route, spec: &RouteSpec) -> Result<(), Error> {
     if old.key() == spec.key() {
         if old.metric != spec.metric {
             route::set_metric(old, spec.metric)?;
@@ -57,7 +59,7 @@ pub fn edit_route(old: &Route, spec: &RouteSpec) -> Result<(), String> {
         // 새 라우트를 먼저 만들고 성공했을 때만 기존 것을 지운다.
         add_route(spec)?;
         delete_route(old)
-            .map_err(|e| format!("새 라우트는 추가했지만 기존 라우트를 지우지 못했습니다: {e}"))?;
+            .map_err(|e| e.map(|m| tf("error.new_added_delete_failed", &[("error", m)])))?;
     }
     Ok(())
 }
@@ -81,15 +83,15 @@ pub fn add_route_warning(_state: &PersistentState, _spec: &RouteSpec) -> Option<
     None
 }
 
-pub fn persistent_list() -> Result<Vec<PersistentRoute>, String> {
+pub fn persistent_list() -> Result<Vec<PersistentRoute>, Error> {
     persist::list()
 }
 
 /// 레지스트리 저장소는 IPv4 + 게이트웨이 라우트만 담는다 (화면의 폼이 먼저 막는다).
 /// 메트릭은 `route -p`처럼 1 이상으로 저장한다.
-pub fn persistent_add(spec: &RouteSpec) -> Result<(), String> {
+pub fn persistent_add(spec: &RouteSpec) -> Result<(), Error> {
     let (IpAddr::V4(dest), Some(IpAddr::V4(gw))) = (spec.dest, spec.gateway) else {
-        return Err("영구 라우트는 게이트웨이가 있는 IPv4 라우트만 지원합니다.".to_owned());
+        return Err(Error::failed(t("form.err_persistent_ipv4_gateway")));
     };
     persist::add(
         dest,
@@ -99,7 +101,7 @@ pub fn persistent_add(spec: &RouteSpec) -> Result<(), String> {
     )
 }
 
-pub fn persistent_delete(entry: &PersistentRoute) -> Result<(), String> {
+pub fn persistent_delete(entry: &PersistentRoute) -> Result<(), Error> {
     persist::remove(&entry.value_name)
 }
 
@@ -114,11 +116,11 @@ pub struct PersistentState {
     _empty: (),
 }
 
-fn profiles_unsupported() -> String {
-    "Windows 판은 레지스트리 영구 라우트만 씁니다.".to_owned()
+fn profiles_unsupported() -> Error {
+    Error::failed(t("windows.profiles_unsupported"))
 }
 
-pub fn load_persistent_state() -> Result<PersistentState, String> {
+pub fn load_persistent_state() -> Result<PersistentState, Error> {
     Ok(PersistentState::default())
 }
 
@@ -134,10 +136,10 @@ pub fn entry_matches(_entry: &PersistentEntry, _route: &Route) -> bool {
     false
 }
 
-pub fn persistent_remove(_entries: &[PersistentEntry]) -> Result<(), String> {
+pub fn persistent_remove(_entries: &[PersistentEntry]) -> Result<(), Error> {
     Err(profiles_unsupported())
 }
 
-pub fn persistent_replace(_old: &PersistentEntry, _spec: &RouteSpec) -> Result<(), String> {
+pub fn persistent_replace(_old: &PersistentEntry, _spec: &RouteSpec) -> Result<(), Error> {
     Err(profiles_unsupported())
 }

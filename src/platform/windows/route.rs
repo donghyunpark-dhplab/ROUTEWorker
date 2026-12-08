@@ -22,7 +22,9 @@ use windows::Win32::Networking::WinSock::{
     AF_INET, AF_INET6, AF_UNSPEC, MIB_IPPROTO_NETMGMT, SOCKADDR_INET,
 };
 
+use crate::i18n::{t, tf};
 use crate::model::{Interface, Route, RouteKind, RouteSpec};
+use crate::platform::Error;
 
 // ---------------------------------------------------------------------------
 // 조회
@@ -40,11 +42,11 @@ impl<T> Drop for MibTable<T> {
 }
 
 /// 활성 라우팅 테이블 전체(IPv4 + IPv6)를 읽는다.
-pub fn list_routes() -> Result<Vec<Route>, String> {
+pub fn list_routes() -> Result<Vec<Route>, Error> {
     let mut table = MibTable::<MIB_IPFORWARD_TABLE2>(std::ptr::null_mut());
     check(
         unsafe { GetIpForwardTable2(AF_UNSPEC, &mut table.0) },
-        "라우팅 테이블 조회",
+        "op.read_routes",
     )?;
 
     // SAFETY: 성공 시 table.0은 NumEntries개의 행이 뒤따르는 유효한 테이블을 가리킨다.
@@ -72,14 +74,14 @@ pub fn list_routes() -> Result<Vec<Route>, String> {
 }
 
 /// 인터페이스 목록 (별칭, 메트릭, 주소 포함).
-pub fn list_interfaces() -> Result<Vec<Interface>, String> {
+pub fn list_interfaces() -> Result<Vec<Interface>, Error> {
     let mut out: Vec<Interface> = Vec::new();
 
     {
         let mut table = MibTable::<MIB_IPINTERFACE_TABLE>(std::ptr::null_mut());
         check(
             unsafe { GetIpInterfaceTable(AF_UNSPEC, &mut table.0) },
-            "인터페이스 조회",
+            "op.read_interfaces",
         )?;
         // SAFETY: 위와 동일.
         let rows = unsafe {
@@ -93,8 +95,12 @@ pub fn list_interfaces() -> Result<Vec<Interface>, String> {
                 None => {
                     out.push(Interface {
                         index: row.InterfaceIndex,
-                        alias: interface_alias(&row.InterfaceLuid)
-                            .unwrap_or_else(|| format!("인터페이스 {}", row.InterfaceIndex)),
+                        alias: interface_alias(&row.InterfaceLuid).unwrap_or_else(|| {
+                            tf(
+                                "windows.interface_fallback_name",
+                                &[("index", &row.InterfaceIndex.to_string())],
+                            )
+                        }),
                         ..Default::default()
                     });
                     out.len() - 1
@@ -114,7 +120,7 @@ pub fn list_interfaces() -> Result<Vec<Interface>, String> {
         let mut table = MibTable::<MIB_UNICASTIPADDRESS_TABLE>(std::ptr::null_mut());
         check(
             unsafe { GetUnicastIpAddressTable(AF_UNSPEC, &mut table.0) },
-            "주소 조회",
+            "op.read_addresses",
         )?;
         // SAFETY: 위와 동일.
         let rows = unsafe {
@@ -150,7 +156,7 @@ fn interface_alias(luid: &NET_LUID_LH) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 /// 활성 라우팅 테이블에 라우트를 추가한다 (재부팅 시 사라짐).
-pub fn add_route(spec: &RouteSpec) -> Result<(), String> {
+pub fn add_route(spec: &RouteSpec) -> Result<(), Error> {
     let mut row = MIB_IPFORWARD_ROW2::default();
     unsafe { InitializeIpForwardEntry(&mut row) };
     row.InterfaceIndex = spec.if_index;
@@ -159,37 +165,49 @@ pub fn add_route(spec: &RouteSpec) -> Result<(), String> {
     row.NextHop = SOCKADDR_INET::from(SocketAddr::new(spec.next_hop(), 0));
     row.Metric = spec.metric;
     row.Protocol = MIB_IPPROTO_NETMGMT;
-    check(unsafe { CreateIpForwardEntry2(&row) }, "라우트 추가")
+    check(unsafe { CreateIpForwardEntry2(&row) }, "op.add_route")
 }
 
 /// 활성 라우팅 테이블에서 라우트를 삭제한다.
-pub fn delete_route(route: &Route) -> Result<(), String> {
-    check(unsafe { DeleteIpForwardEntry2(&route.raw) }, "라우트 삭제")
+pub fn delete_route(route: &Route) -> Result<(), Error> {
+    check(
+        unsafe { DeleteIpForwardEntry2(&route.raw) },
+        "op.delete_route",
+    )
 }
 
 /// 기존 라우트의 메트릭만 바꾼다 (대상/게이트웨이/인터페이스는 그대로).
-pub fn set_metric(route: &Route, metric: u32) -> Result<(), String> {
+pub fn set_metric(route: &Route, metric: u32) -> Result<(), Error> {
     let mut row = route.raw;
     row.Metric = metric;
-    check(unsafe { SetIpForwardEntry2(&row) }, "메트릭 변경")
+    check(unsafe { SetIpForwardEntry2(&row) }, "op.change_metric")
 }
 
-fn check(rc: WIN32_ERROR, what: &str) -> Result<(), String> {
+/// `rc` 가 실패면 "{작업} 실패 · {안내} (오류 N)" (`op` 는 작업 이름의 사전 키). 아는 코드는 사전 문구,
+/// 그 밖에는 OS 문구(OS 언어)를 쓴다.
+fn check(rc: WIN32_ERROR, op: &str) -> Result<(), Error> {
     if rc.is_ok() {
         return Ok(());
     }
     let hint = if rc == ERROR_ACCESS_DENIED {
-        "관리자 권한이 필요합니다.".to_owned()
+        t("windows.err_access_denied").to_owned()
     } else if rc == ERROR_OBJECT_ALREADY_EXISTS {
-        "같은 라우트가 이미 존재합니다.".to_owned()
+        t("windows.err_exists").to_owned()
     } else if rc == ERROR_NOT_FOUND || rc == ERROR_FILE_NOT_FOUND {
-        "해당 라우트(또는 인터페이스)를 찾을 수 없습니다.".to_owned()
+        t("windows.err_not_found").to_owned()
     } else if rc == ERROR_INVALID_PARAMETER {
-        "매개 변수가 올바르지 않습니다. 대상/게이트웨이/인터페이스 조합을 확인하세요.".to_owned()
+        t("windows.err_invalid").to_owned()
     } else {
         windows::core::Error::from(rc.to_hresult()).message()
     };
-    Err(format!("{what} 실패: {hint} (오류 {})", rc.0))
+    Err(Error::failed(tf(
+        "error.op_failed_code",
+        &[
+            ("op", t(op)),
+            ("reason", &hint),
+            ("code", &rc.0.to_string()),
+        ],
+    )))
 }
 
 // ---------------------------------------------------------------------------

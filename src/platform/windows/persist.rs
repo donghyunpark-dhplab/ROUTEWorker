@@ -9,7 +9,9 @@ use std::net::Ipv4Addr;
 
 use windows_registry::LOCAL_MACHINE;
 
+use crate::i18n::{t, tf};
 use crate::model::PersistentRoute;
+use crate::platform::Error;
 
 const KEY_PATH: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\PersistentRoutes";
 
@@ -37,13 +39,13 @@ pub fn format_value_name(dest: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr, metr
 }
 
 /// 저장된 영구 라우트 목록. 키가 없으면 빈 목록.
-pub fn list() -> Result<Vec<PersistentRoute>, String> {
+pub fn list() -> Result<Vec<PersistentRoute>, Error> {
     let Ok(key) = LOCAL_MACHINE.open(KEY_PATH) else {
         return Ok(Vec::new());
     };
     let values = key
         .values()
-        .map_err(|e| format!("영구 라우트 조회 실패: {}", e.message()))?;
+        .map_err(|e| op_failed("op.persistent_read", &e.message()))?;
     let mut routes: Vec<PersistentRoute> = values
         .filter_map(|(name, _)| parse_value_name(&name))
         .collect();
@@ -52,7 +54,7 @@ pub fn list() -> Result<Vec<PersistentRoute>, String> {
 }
 
 /// 영구 라우트를 저장한다. 같은 대상/마스크/게이트웨이 항목이 있으면 교체한다.
-pub fn add(dest: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr, metric: u32) -> Result<(), String> {
+pub fn add(dest: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr, metric: u32) -> Result<(), Error> {
     let existing = list()?;
     let result = (|| {
         let key = LOCAL_MACHINE
@@ -66,18 +68,23 @@ pub fn add(dest: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr, metric: u32) -> Re
         }
         key.set_string(format_value_name(dest, mask, gateway, metric), "")
     })();
-    result.map_err(|e| format!("영구 라우트 저장 실패: {}", e.message()))
+    result.map_err(|e| op_failed("op.persistent_save", &e.message()))
 }
 
 /// 영구 라우트 항목을 지운다 (활성 테이블은 건드리지 않음).
-pub fn remove(value_name: &str) -> Result<(), String> {
+pub fn remove(value_name: &str) -> Result<(), Error> {
     LOCAL_MACHINE
         .options()
         .read()
         .write()
         .open(KEY_PATH)
         .and_then(|key| key.remove_value(value_name))
-        .map_err(|e| format!("영구 라우트 삭제 실패: {}", e.message()))
+        .map_err(|e| op_failed("op.persistent_delete", &e.message()))
+}
+
+/// 레지스트리 오류 → "{작업} 실패 · {OS 문구}" (`op` 는 작업 이름의 사전 키).
+fn op_failed(op: &str, reason: &str) -> Error {
+    Error::failed(tf("error.op_failed", &[("op", t(op)), ("reason", reason)]))
 }
 
 #[cfg(test)]
