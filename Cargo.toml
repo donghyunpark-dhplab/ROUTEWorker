@@ -8,16 +8,25 @@ license = "MIT"
 
 [dependencies]
 egui_extras = "0.37.0"
+# Worker 시리즈 공용 UI 부품(테마, 글꼴, 아이콘, 도구 줄, 대화 창, 표 머리·열 폭, 상태 줄). 공개 저장소의 커밋으로 고정한다
+# (태그 v0.2.0). 로컬 경로·[patch]·비공개 주소는 쓰지 않는다(tools/check-public.mjs).
+worker-ui = { git = "https://github.com/donghyunpark-dhplab/WorkerUI", rev = "f5d21f17e035031d9e4589228078883f0ef9c45e" }
 
-# Windows 판: 렌더러(wgpu)와 기능은 eframe 기본값 그대로.
+[dev-dependencies]
+# `test_support`: 창 없이 egui 한 번 돌리기, 표 열 간격 검사, lucide 출처 검사.
+worker-ui = { git = "https://github.com/donghyunpark-dhplab/WorkerUI", rev = "f5d21f17e035031d9e4589228078883f0ef9c45e", features = ["test-support"] }
+
+# eframe 기능은 두 OS 모두 기본값을 끄고 적는다 (SockWorker 와 같은 방식). 글꼴은 worker-ui `fonts::install` 이
+# OS 글꼴 파일을 직접 읽으므로 egui 내장 글꼴(`default_fonts`)과 OS 대체 글꼴 찾기(`system_fonts`)를 켜지 않는다.
+# Windows 판: 렌더러는 SockWorker 와 같은 glow. 접근성(accesskit), 클립보드, 링크 열기.
 [target.'cfg(windows)'.dependencies]
-eframe = "0.37.0"
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "glow", "links"] }
+windows ={ version = "0.62.2", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.100.0"
 
-# Linux 판: glow 렌더러(docs/LINUX.md 9절), X11 + Wayland. 기본 기능 중 wgpu·web_screen_reader 만 뺀다.
+# Linux 판: glow 렌더러(docs/LINUX.md 9절), X11 + Wayland.
 [target.'cfg(target_os = "linux")'.dependencies]
-eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
+eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "glow", "links", "wayland", "x11"] }
 # eframe 기본값의 `winit/default` 중 Linux 에 필요한 둘: libwayland 를 실행 중에 불러오고(빌드에 -dev 패키지 불필요),
 # 창 장식을 그리지 않는 Wayland 컴포지터(GNOME)에서 제목 줄을 직접 그린다.
 winit = { version = "0.30.13", default-features = false, features = ["wayland-dlopen", "wayland-csd-adwaita"] }
@@ -43,12 +52,13 @@ copyright = "2026, DHPLab Consulting"
 license-file = "LICENSE"
 section = "net"
 priority = "optional"
-# winit·glutin 은 창·OpenGL 라이브러리를, fontique(eframe system_fonts, 한글 글꼴 찾기)는 fontconfig 를
-# dlopen 으로 읽어서 자동 계산($auto)에 안 잡힘 → 직접 적음. PDFWorker 목록에서 libxrandr2 를 빼고(winit 0.30 은
-# RandR 를 x11rb 로 써서 libXrandr 를 읽지 않음, Xvfb LD_DEBUG 로 확인) libfontconfig1 을 더했다.
+# winit·glutin 은 창·OpenGL 라이브러리를 dlopen 으로 읽어서 자동 계산($auto)에 안 잡힘 → 직접 적음. PDFWorker 목록에서
+# libxrandr2 를 뺐다(winit 0.30 은 RandR 를 x11rb 로 써서 libXrandr 를 읽지 않음, Xvfb LD_DEBUG 로 확인).
+# 0.4.0 부터 글꼴은 worker-ui 가 OS 글꼴 파일을 직접 읽는다(system_fonts·fontconfig 안 씀): 라틴 글자는 DejaVu
+# (fonts-dejavu-core, SockWorker 와 같음), 한글은 Noto CJK(아래 Recommends).
 # X11: libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0, libgl1(GLX). Wayland: libwayland-*, libegl1.
 # pkexec: 편집 도우미를 띄운다. Ubuntu 22.04·24.04·Debian 12 는 `pkexec` 패키지, 그 전에는 `policykit-1` 에 들어 있었다.
-depends = "$auto, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1, pkexec | policykit-1"
+depends = "$auto, fonts-dejavu-core, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1, pkexec | policykit-1"
 # 화면 한글(Noto CJK). NetworkManager 는 영구 라우트에만 쓰므로 Suggests 에만 둔다
 # (apt 는 Recommends 를 기본으로 설치하므로, systemd-networkd 등을 쓰는 PC 에서 NM 이 네트워크를 가져가지 않게).
 recommends = "fonts-noto-cjk"
@@ -56,7 +66,7 @@ suggests = "network-manager"
 extended-description = """\
 View the IPv4 and IPv6 routing table, and add, edit and delete routes \
 (changes ask for administrator authentication through polkit). \
-Persistent routes are stored in NetworkManager connection profiles. Korean UI."""
+Persistent routes are stored in NetworkManager connection profiles. Korean and English UI."""
 assets = [
     ["target/release/routeworker", "usr/bin/", "755"],
     # 경로는 src/platform/linux/helper_client.rs 의 HELPER_PATH, polkit 정책의 exec.path 와 같아야 한다.

@@ -9,7 +9,7 @@
 #   빌드 PC의 glibc가 더 새것이어도 zig(cargo-zigbuild)로 glibc 2.35 기준으로 링크한다 (PDFWorker 와 같은 방식).
 #
 # .deb 에는 앱, 권한 도우미(/usr/lib/routeworker/routeworker-helper), polkit 정책이 들어간다.
-# AppImage 는 보기 전용이다: 앱만 넣고 도우미·정책은 넣지 않는다 (앱도 AppImage 실행이면 편집을 끈다).
+# AppImage 는 읽기 전용(AppImage)이다: 앱만 넣고 도우미·정책은 넣지 않는다 (앱도 AppImage 실행이면 편집을 끈다).
 #
 # 빌드 PC 의 홈 경로(계정 이름)가 배포 파일에 남지 않게 한다: 빌드는 경로를 가려서 하고(--remap-path-prefix, -ffile-prefix-map),
 # 끝나면 바이너리·.deb·AppDir 안에 계정 이름, $HOME, /home/ 이 글자로 남았는지 보고 있으면 실패한다.
@@ -167,7 +167,7 @@ rm -rf "$DEBX"
 
 if [ "${1:-}" = "--deb" ]; then exit 0; fi
 
-echo "== AppImage 만들기 (보기 전용: 도우미·polkit 정책 없음)"
+echo "== AppImage 만들기 (읽기 전용(AppImage): 도우미·polkit 정책 없음)"
 APPDIR="$ROOT/target/AppDir"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/doc/routeworker" "$APPDIR/usr/share/metainfo" \

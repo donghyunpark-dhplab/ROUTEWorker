@@ -58,8 +58,8 @@ Rules the script enforces:
 For a component whose upstream states that part of the shipped code is covered by a further licence file
 that the declared licence does not include. Now: accesskit and its adapters (source files that begin
 "Derived from Chromium's accessibility abstraction … governed by a BSD-style license … in the
-LICENSE.chromium file") and epaint_default_fonts (the Hack and emoji-icon-font fonts it embeds, with their
-licence files in its `fonts/` folder). Add an entry only when the upstream itself says so explicitly.
+LICENSE.chromium file"). (Until RouteWorker 0.3.0 also epaint_default_fonts, egui's built-in fonts; since 0.4.0
+the fonts come from the OS through worker-ui and egui's `default_fonts` is off.) Add an entry only when the upstream itself says so explicitly.
 
 Same file and manifest rules as `license-texts/` (the source must be the upstream repository at the
 published commit or release tag, raw URL pinned to it; byte-exact copy; `sha256` over LF; the licence must
@@ -70,9 +70,11 @@ graph has no entry, the run fails (`ADDITIONAL NOTICE not verified`) until someo
 ## embedded-assets/ — third-party files embedded in an executable
 
 For files that come from a third-party package outside the dependency graph and are embedded in the
-RouteWorker executable. Now: the lucide icon font subset (`assets/lucide-subset.ttf`, made from the npm
-package `lucide-static` by `tools/gen-icon-font.mjs`, which writes the provenance header of
-`src/lucide.gen.rs`: `// source-package:`, `// source-sha256:`, `// output:`, `// output-sha256:`).
+RouteWorker executable. Now: the lucide icon font subsets, RouteWorker's (`assets/lucide-subset.ttf`, made from
+the npm package `lucide-static` by `tools/gen-icon-font.mjs`, which writes the provenance header of
+`src/lucide.gen.rs`: `// source-package:`, `// source-sha256:`, `// output:`, `// output-sha256:`) and the
+worker-ui crate's (`crates/worker-ui/assets/lucide-subset.ttf` with `src/lucide.gen.rs` of that crate, found
+through `cargo metadata`). Both are made from the same lucide package; one manifest entry lists both.
 
 The run fails (`EMBEDDED ASSET not verified`) when the provenance names another package version or source
 file than the manifest, or when the embedded file's sha256 differs from its provenance (regenerate it).

@@ -353,6 +353,19 @@ pub fn delete_route_as(route: &Route, op: &str) -> Result<(), Error> {
     imp::delete_route_as(route, op)
 }
 
+/// 편집에서 새 라우트를 추가한 뒤 옛 라우트를 지우다 실패했을 때의 문구 (Windows·Linux 공통).
+/// `error` 는 [`delete_route_as`] 에 `"op.delete_old_route"` 를 준 실패다. 그래서 저장 길(영구 라우트로 저장한 뒤
+/// 옛 라우트 삭제, `app.rs`)과 같은 "기존 라우트 삭제 실패 · {이유}" 로 끝난다:
+/// "새 라우트를 추가했습니다 · 기존 라우트 삭제 실패 · {이유}". 인증 취소면 그 안내 (종류도 취소).
+// Windows 백엔드는 인증 취소를 만들지 않지만 같은 함수를 거친다.
+fn new_added_but(error: Error) -> Error {
+    if error.is_auth_canceled() {
+        Error::canceled(t("error.new_added_canceled"))
+    } else {
+        error.map(|m| tf("error.new_added_delete_failed", &[("error", m)]))
+    }
+}
+
 /// `f` 안의 변경을 한 묶음으로 보낸다. Linux: 도우미를 한 번만 띄운다(인증 한 번). Windows: 그냥 `f()`.
 pub fn batch<R>(f: impl FnOnce() -> R) -> R {
     imp::batch(f)
@@ -446,4 +459,53 @@ pub fn is_elevated() -> bool {
 /// 성공하면 호출자가 현재 프로세스를 종료해야 한다.
 pub fn relaunch_elevated() -> Result<(), Error> {
     imp::relaunch_elevated()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{self, Lang};
+
+    /// `delete_route_as(old, "op.delete_old_route")` 가 만드는 실패 (Linux 꼴. Windows 는 이유 뒤에 오류 번호가 붙는다).
+    fn old_route_delete_failed(reason: &str) -> Error {
+        Error::failed(tf(
+            "error.op_failed",
+            &[("op", t("op.delete_old_route")), ("reason", reason)],
+        ))
+    }
+
+    /// 편집에서 새 라우트를 추가한 뒤 옛 라우트 삭제가 실패: 작업 이름은 "기존 라우트 삭제" 이고, 영구 라우트로
+    /// 저장한 뒤 옛 라우트 삭제가 실패한 길(`error.persistent_saved_delete_failed`)과 같은 끝이다. 두 OS 모두 이
+    /// 함수를 거친다.
+    #[test]
+    fn new_added_then_old_route_delete_failed() {
+        let added = new_added_but(old_route_delete_failed("x"));
+        assert!(!added.is_auth_canceled());
+        assert_eq!(
+            added,
+            "새 라우트를 추가했습니다 · 기존 라우트 삭제 실패 · x"
+        );
+        let saved = tf(
+            "error.persistent_saved_delete_failed",
+            &[("error", old_route_delete_failed("x").message())],
+        );
+        let tail = "기존 라우트 삭제 실패 · x";
+        assert!(
+            added.ends_with(tail) && saved.ends_with(tail),
+            "{added} / {saved}"
+        );
+
+        let canceled = new_added_but(Error::canceled(t("error.auth_canceled")));
+        assert!(canceled.is_auth_canceled());
+        assert_eq!(
+            canceled,
+            "새 라우트를 추가했습니다 · 인증을 취소해 기존 라우트는 지우지 않았습니다"
+        );
+
+        let _en = i18n::test_lang(Lang::En);
+        assert_eq!(
+            new_added_but(old_route_delete_failed("x")),
+            "Added the new route · Could not delete the old route · x"
+        );
+    }
 }

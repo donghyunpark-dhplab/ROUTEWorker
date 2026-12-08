@@ -5,7 +5,7 @@
 
 /// 앱 이름 (창 제목, 정보 창 제목, 사전 문구의 `{app}`).
 pub const APP_NAME: &str = "RouteWorker";
-pub const PUBLISHER: &str = "DHPLab Consulting";
+/// 정보 창의 저작권 (게시자 DHPLab Consulting 을 담는다).
 pub const COPYRIGHT: &str = "Copyright (c) 2026 DHPLab Consulting";
 /// 회사 사이트 링크의 글자.
 pub const WEBSITE_LABEL: &str = "dhplab.com";
@@ -38,10 +38,12 @@ pub const MASK: &str = "mask";
 pub const KEY_F5: &str = "F5";
 pub const KEY_DELETE: &str = "Delete";
 
-/// 해당 없는 칸의 빈 값 (GLOSSARY G-35, en dash). R6 에서 공용 크레이트의 값으로 바꾼다.
+/// 해당 없는 칸의 빈 값 (GLOSSARY G-35, en dash). 공용 크레이트 worker-ui 0.2.0 에는 이 값이 없어 여기 둔다.
 pub const EMPTY: &str = "\u{2013}";
-/// 상태 표시줄·한 줄 요약의 항목 구분 (RULES STS-1).
-pub const SEP: &str = " \u{00b7} ";
+/// 상태 표시줄·한 줄 요약의 항목 구분 (RULES STS-1): 공용 크레이트의 값.
+pub const SEP: &str = worker_ui::status_bar::STATUS_SEPARATOR;
+/// 정보 창의 라이선스 (`LICENSE`).
+pub const LICENSE: &str = "MIT";
 
 /// 언어 고르기의 이름. 어느 화면에서나 그 언어 자신의 글자로 보인다.
 pub const LANG_NAME_KO: &str = "한국어";

@@ -47,22 +47,23 @@ const SOURCE_TTF_SHA256 = "ea5e58bc0c46660e3cb17be23634aa1289d376196d1ee20d596e0
 
 /**
  * [Rust variant (lucide component name), lucide icon name (= font glyph)]. The set is every symbol
- * the UI draws; the lucide names are checked against the package's font/codepoints.json.
+ * only RouteWorker draws; the lucide names are checked against the package's font/codepoints.json.
+ *
+ * The worker-ui crate has its own subset (its parts' icons) and installs it before this one in the
+ * same icon family (`worker_ui::fonts::install`). An icon the crate already has is drawn from the
+ * crate's `worker_ui::icons::Icon` and is not listed here: arrow-up, arrow-down (sorting headings),
+ * copy, circle-check, triangle-alert (and chevron-left/right/down, x, info, circle-alert,
+ * folder-open, which RouteWorker does not draw).
  */
 const ICONS = [
-  ["ArrowDown", "arrow-down"],
-  ["ArrowUp", "arrow-up"],
   ["Check", "check"],
-  ["CircleCheck", "circle-check"],
   ["CircleX", "circle-x"],
-  ["Copy", "copy"],
   ["Pencil", "pencil"],
   ["Plus", "plus"],
   ["RefreshCw", "refresh-cw"],
   ["Search", "search"],
   ["Shield", "shield"],
   ["Trash", "trash"],
-  ["TriangleAlert", "triangle-alert"],
 ];
 
 const args = process.argv.slice(2);

@@ -30,13 +30,17 @@ const KO: &[(&str, &str)] = &[
     ("common.shortcut_tip", "{action} ({key})"),
     ("common.target_error", "{target}: {error}"),
     // about
+    ("about.title", "{app} 정보"),
     ("about.version", "버전 {version}"),
     (
         "about.description",
-        "{os} 라우팅 테이블을 조회하고 추가·편집·삭제하는 도구",
+        "{os} 라우팅 테이블을 조회하고, 라우트와 영구 라우트를 추가·편집·삭제하는 도구",
     ),
-    ("about.license", "MIT 라이선스"),
+    ("about.name_license", "라이선스"),
+    ("about.name_copyright", "저작권"),
+    ("about.name_links", "링크"),
     ("about.third_party", "서드파티 라이선스"),
+    ("about.btn_open_notices", "열기"),
     (
         "about.notices_missing",
         "{file} 파일이 실행 파일 옆에 없습니다.",
@@ -60,8 +64,16 @@ const KO: &[(&str, &str)] = &[
     ("status.selected", "선택 {count}개"),
     ("status.persistent", "영구 {count}개"),
     ("status.priv_admin", "관리자"),
+    (
+        "status.priv_admin_tip",
+        "관리자 권한으로 실행 중이라 라우트를 바꿀 수 있습니다",
+    ),
     ("status.priv_standard", "일반 권한"),
     ("status.edit_auth", "편집 가능(인증 필요)"),
+    (
+        "status.edit_auth_tip",
+        "라우트를 바꿀 때마다 polkit 인증 창이 뜹니다",
+    ),
     ("status.read_only", "읽기 전용"),
     ("status.read_only_appimage", "읽기 전용(AppImage)"),
     (
@@ -173,13 +185,17 @@ const EN: &[(&str, &str)] = &[
     ("common.shortcut_tip", "{action} ({key})"),
     ("common.target_error", "{target}: {error}"),
     // about
+    ("about.title", "About {app}"),
     ("about.version", "Version {version}"),
     (
         "about.description",
-        "A tool to view, add, edit and delete routes in the {os} routing table",
+        "A tool to view the {os} routing table and to add, edit and delete routes and persistent routes",
     ),
-    ("about.license", "MIT License"),
+    ("about.name_license", "License"),
+    ("about.name_copyright", "Copyright"),
+    ("about.name_links", "Links"),
     ("about.third_party", "Third-party licenses"),
+    ("about.btn_open_notices", "Open"),
     (
         "about.notices_missing",
         "{file} is not next to the program.",
@@ -203,8 +219,16 @@ const EN: &[(&str, &str)] = &[
     ("status.selected", "{count} selected"),
     ("status.persistent", "{count} persistent"),
     ("status.priv_admin", "Administrator"),
+    (
+        "status.priv_admin_tip",
+        "Running as administrator, so routes can be changed",
+    ),
     ("status.priv_standard", "Standard user"),
     ("status.edit_auth", "Editable (authentication required)"),
+    (
+        "status.edit_auth_tip",
+        "Each change asks for authentication in a polkit window",
+    ),
     ("status.read_only", "Read-only"),
     ("status.read_only_appimage", "Read-only (AppImage)"),
     (

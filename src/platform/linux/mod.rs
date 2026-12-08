@@ -367,14 +367,10 @@ pub fn edit_route(old: &Route, spec: &RouteSpec) -> Result<(), Error> {
         EditPlan::Replace => helper_call("op.change_route", &replace_request(spec)),
         EditPlan::AddThenDelete => helper_client::batch(|| {
             add_route(spec)?;
-            // 새 라우트는 이미 들어갔다: "새 라우트를 추가했습니다 · {오류}" (인증 취소면 그 안내).
-            helper_call("op.delete_route", &delete_request(old_now)).map_err(|e| {
-                if e.is_auth_canceled() {
-                    Error::canceled(t("error.new_added_canceled"))
-                } else {
-                    e.map(|m| tf("error.new_added_delete_failed", &[("error", m)]))
-                }
-            })
+            // 새 라우트는 이미 들어갔다: "새 라우트를 추가했습니다 · 기존 라우트 삭제 실패 · {이유}"
+            // (저장 길과 같은 끝, Windows 와 같음). 인증 취소면 그 안내.
+            helper_call("op.delete_old_route", &delete_request(old_now))
+                .map_err(super::new_added_but)
         }),
     }
 }

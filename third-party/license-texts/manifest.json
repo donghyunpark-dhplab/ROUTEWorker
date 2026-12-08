@@ -173,23 +173,6 @@
     },
     {
       "kind": "rust",
-      "component": "egui-wgpu",
-      "version": "0.37.0",
-      "spdx": "MIT",
-      "file": "egui-wgpu-0.37.0.MIT.txt",
-      "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
-      "source": {
-        "type": "upstream-repository",
-        "repository": "https://github.com/emilk/egui",
-        "commit": "841a328ba2dd8f6996beb7189ebb7fc00e668a2a",
-        "path": "LICENSE-MIT",
-        "url": "https://raw.githubusercontent.com/emilk/egui/841a328ba2dd8f6996beb7189ebb7fc00e668a2a/LICENSE-MIT"
-      },
-      "retrieved": "2026-12-08",
-      "note": "Declared MIT OR Apache-2.0. The commit in .cargo_vcs_info.json of the published crate (7c0b40402271e8d40cda69f87cf3c2617c2e4382, path_in_vcs crates/egui-wgpu) is not in the upstream repository (the same commit as egui 0.37.0's, which SockWorker's third-party/license-texts records as \"No commit found\" on GitHub), so the text is taken at the repository's release tag 0.37.0 (commit 841a328ba2dd8f6996beb7189ebb7fc00e668a2a \"Release 0.37.0\"). crates/egui-wgpu has no licence file; the repository root has LICENSE-APACHE and LICENSE-MIT."
-    },
-    {
-      "kind": "rust",
       "component": "egui-winit",
       "version": "0.37.0",
       "spdx": "MIT",
@@ -241,23 +224,6 @@
     },
     {
       "kind": "rust",
-      "component": "egui_system_font_provider",
-      "version": "0.37.0",
-      "spdx": "MIT",
-      "file": "egui_system_font_provider-0.37.0.MIT.txt",
-      "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
-      "source": {
-        "type": "upstream-repository",
-        "repository": "https://github.com/emilk/egui",
-        "commit": "3c6eb8261c3293ad9c7ea1ed58487e038860ebef",
-        "path": "LICENSE-MIT",
-        "url": "https://raw.githubusercontent.com/emilk/egui/3c6eb8261c3293ad9c7ea1ed58487e038860ebef/LICENSE-MIT"
-      },
-      "retrieved": "2026-12-08",
-      "note": "Declared MIT OR Apache-2.0. Commit from .cargo_vcs_info.json (path_in_vcs crates/egui_system_font_provider), the same commit as eframe 0.37.0's; that folder has no licence file, the repository root has LICENSE-APACHE and LICENSE-MIT. The file is byte-identical to LICENSE-MIT at the release tag 0.37.0 (841a328ba2dd8f6996beb7189ebb7fc00e668a2a)."
-    },
-    {
-      "kind": "rust",
       "component": "emath",
       "version": "0.37.0",
       "spdx": "MIT",
@@ -289,57 +255,6 @@
       },
       "retrieved": "2026-12-01",
       "note": "Declared MIT OR Apache-2.0. The commit in .cargo_vcs_info.json of the published crate (7c0b40402271e8d40cda69f87cf3c2617c2e4382, path_in_vcs crates/epaint) is not in the upstream repository (GitHub: \"No commit found\"), so the text is taken at the repository's release tag 0.37.0 (annotated tag object 418687fa18fdac8a9b1b6c8f4a2eb1afd2df4c47, commit 841a328ba2dd8f6996beb7189ebb7fc00e668a2a \"Release 0.37.0\"). crates/epaint has no licence file; the repository root has LICENSE-APACHE and LICENSE-MIT. The file is byte-identical to LICENSE-MIT at 3c6eb8261c3293ad9c7ea1ed58487e038860ebef (eframe 0.37.0's .cargo_vcs_info.json commit). Entry and file copied from SockWorker's third-party/license-texts."
-    },
-    {
-      "kind": "rust",
-      "component": "epaint_default_fonts",
-      "version": "0.37.0",
-      "spdx": "MIT",
-      "file": "epaint_default_fonts-0.37.0.MIT.txt",
-      "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
-      "source": {
-        "type": "upstream-repository",
-        "repository": "https://github.com/emilk/egui",
-        "commit": "841a328ba2dd8f6996beb7189ebb7fc00e668a2a",
-        "path": "LICENSE-MIT",
-        "url": "https://raw.githubusercontent.com/emilk/egui/841a328ba2dd8f6996beb7189ebb7fc00e668a2a/LICENSE-MIT"
-      },
-      "retrieved": "2026-12-08",
-      "note": "Declared (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0. The commit in .cargo_vcs_info.json of the published crate (7c0b40402271e8d40cda69f87cf3c2617c2e4382, path_in_vcs crates/epaint_default_fonts) is not in the upstream repository (the same commit as egui 0.37.0's, which SockWorker's third-party/license-texts records as \"No commit found\" on GitHub), so the text is taken at the repository's release tag 0.37.0 (commit 841a328ba2dd8f6996beb7189ebb7fc00e668a2a \"Release 0.37.0\"). The repository root has LICENSE-APACHE and LICENSE-MIT."
-    },
-    {
-      "kind": "rust",
-      "component": "epaint_default_fonts",
-      "version": "0.37.0",
-      "spdx": "OFL-1.1",
-      "file": "epaint_default_fonts-0.37.0.OFL-1.1.txt",
-      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
-      "source": {
-        "type": "upstream-repository",
-        "repository": "https://github.com/emilk/egui",
-        "commit": "841a328ba2dd8f6996beb7189ebb7fc00e668a2a",
-        "path": "crates/epaint_default_fonts/fonts/OFL.txt",
-        "url": "https://raw.githubusercontent.com/emilk/egui/841a328ba2dd8f6996beb7189ebb7fc00e668a2a/crates/epaint_default_fonts/fonts/OFL.txt"
-      },
-      "retrieved": "2026-12-08",
-      "note": "Declared (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0; OFL-1.1 covers fonts/NotoEmoji-Regular.ttf. The commit in .cargo_vcs_info.json of the published crate (7c0b40402271e8d40cda69f87cf3c2617c2e4382, path_in_vcs crates/epaint_default_fonts) is not in the upstream repository (the same commit as egui 0.37.0's, which SockWorker's third-party/license-texts records as \"No commit found\" on GitHub), so the text is taken at the repository's release tag 0.37.0 (commit 841a328ba2dd8f6996beb7189ebb7fc00e668a2a \"Release 0.37.0\"). The published crate ships the same file byte for byte as fonts/OFL.txt, outside the crate root where licence files are looked for."
-    },
-    {
-      "kind": "rust",
-      "component": "epaint_default_fonts",
-      "version": "0.37.0",
-      "spdx": "Ubuntu-font-1.0",
-      "file": "epaint_default_fonts-0.37.0.Ubuntu-font-1.0.txt",
-      "sha256": "2f0015108d68627bd788d313f529c21ff4da2c2c42a5e1f3883acc83480f9002",
-      "source": {
-        "type": "upstream-repository",
-        "repository": "https://github.com/emilk/egui",
-        "commit": "841a328ba2dd8f6996beb7189ebb7fc00e668a2a",
-        "path": "crates/epaint_default_fonts/fonts/UFL.txt",
-        "url": "https://raw.githubusercontent.com/emilk/egui/841a328ba2dd8f6996beb7189ebb7fc00e668a2a/crates/epaint_default_fonts/fonts/UFL.txt"
-      },
-      "retrieved": "2026-12-08",
-      "note": "Declared (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0; Ubuntu-font-1.0 covers fonts/Ubuntu-Light.ttf. The commit in .cargo_vcs_info.json of the published crate (7c0b40402271e8d40cda69f87cf3c2617c2e4382, path_in_vcs crates/epaint_default_fonts) is not in the upstream repository (the same commit as egui 0.37.0's, which SockWorker's third-party/license-texts records as \"No commit found\" on GitHub), so the text is taken at the repository's release tag 0.37.0 (commit 841a328ba2dd8f6996beb7189ebb7fc00e668a2a \"Release 0.37.0\"). The published crate ships the same file byte for byte as fonts/UFL.txt, outside the crate root where licence files are looked for."
     },
     {
       "kind": "rust",
@@ -391,23 +306,6 @@
       },
       "retrieved": "2026-12-01",
       "note": "Declared MIT OR Apache-2.0. Commit from .cargo_vcs_info.json (path_in_vcs profiling); profiling/ has no licence file at that commit, the repository root has LICENSE-APACHE and LICENSE-MIT. Entry and file copied from SockWorker's third-party/license-texts."
-    },
-    {
-      "kind": "rust",
-      "component": "spirv",
-      "version": "0.4.0+sdk-1.4.341.0",
-      "spdx": "Apache-2.0",
-      "file": "spirv-0.4.0+sdk-1.4.341.0.Apache-2.0.txt",
-      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-      "source": {
-        "type": "upstream-repository",
-        "repository": "https://github.com/gfx-rs/rspirv",
-        "commit": "8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4",
-        "path": "LICENSE",
-        "url": "https://raw.githubusercontent.com/gfx-rs/rspirv/8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4/LICENSE"
-      },
-      "retrieved": "2026-12-08",
-      "note": "Declared Apache-2.0. Commit from .cargo_vcs_info.json (path_in_vcs spirv); spirv/ has no licence file at that commit, the repository root has LICENSE (Apache-2.0). The file is byte-identical to SockWorker's third-party/license-texts/dunce-1.0.5.Apache-2.0.txt."
     }
   ]
 }

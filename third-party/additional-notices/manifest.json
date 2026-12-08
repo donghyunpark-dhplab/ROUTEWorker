@@ -72,42 +72,6 @@
       },
       "retrieved": "2026-12-08",
       "note": "Commit from .cargo_vcs_info.json (path_in_vcs adapters/windows), the same commit as accesskit 0.25.2's; repository-root LICENSE.chromium, which the published crate does not contain. The crate's src/node.rs begin with \"Derived from Chromium's accessibility abstraction. Copyright 2021 The Chromium Authors. All rights reserved. Use of this source code is governed by a BSD-style license that can be found in the LICENSE.chromium file.\" The file is byte-identical to accesskit-0.25.2.BSD-3-Clause.txt."
-    },
-    {
-      "kind": "rust",
-      "component": "epaint_default_fonts",
-      "version": "0.37.0",
-      "spdx": "Bitstream-Vera",
-      "covers": "the Hack font (fonts/Hack-Regular.ttf, from Bitstream Vera Sans Mono)",
-      "file": "epaint_default_fonts-0.37.0.Bitstream-Vera.txt",
-      "sha256": "47c0cccbeec7e8614548cc485588b28149e7874188df5f41b36efebcee285c87",
-      "source": {
-        "type": "upstream-repository",
-        "repository": "https://github.com/emilk/egui",
-        "commit": "841a328ba2dd8f6996beb7189ebb7fc00e668a2a",
-        "path": "crates/epaint_default_fonts/fonts/Hack-Regular.txt",
-        "url": "https://raw.githubusercontent.com/emilk/egui/841a328ba2dd8f6996beb7189ebb7fc00e668a2a/crates/epaint_default_fonts/fonts/Hack-Regular.txt"
-      },
-      "retrieved": "2026-12-08",
-      "note": "The crate embeds fonts/Hack-Regular.ttf and ships its licence as fonts/Hack-Regular.txt (MIT for Hack, Bitstream Vera License for the Bitstream Vera Sans Mono design it derives from); the declared licence of the crate does not name Bitstream-Vera. The commit in .cargo_vcs_info.json of the published crate (7c0b40402271e8d40cda69f87cf3c2617c2e4382, path_in_vcs crates/epaint_default_fonts) is not in the upstream repository (the same commit as egui 0.37.0's, which SockWorker's third-party/license-texts records as \"No commit found\" on GitHub), so the text is taken at the repository's release tag 0.37.0 (commit 841a328ba2dd8f6996beb7189ebb7fc00e668a2a \"Release 0.37.0\"). The published crate ships the same file byte for byte as fonts/Hack-Regular.txt, outside the crate root where licence files are looked for."
-    },
-    {
-      "kind": "rust",
-      "component": "epaint_default_fonts",
-      "version": "0.37.0",
-      "spdx": "MIT",
-      "covers": "the emoji-icon-font fonts (fonts/emoji-icon-font.ttf, egui-icons.ttf)",
-      "file": "epaint_default_fonts-0.37.0.MIT.txt",
-      "sha256": "b9d2c1d909aa149996fd4c91dcb92b2362a04431640c1d200959da94caf8cde1",
-      "source": {
-        "type": "upstream-repository",
-        "repository": "https://github.com/emilk/egui",
-        "commit": "841a328ba2dd8f6996beb7189ebb7fc00e668a2a",
-        "path": "crates/epaint_default_fonts/fonts/emoji-icon-font-mit-license.txt",
-        "url": "https://raw.githubusercontent.com/emilk/egui/841a328ba2dd8f6996beb7189ebb7fc00e668a2a/crates/epaint_default_fonts/fonts/emoji-icon-font-mit-license.txt"
-      },
-      "retrieved": "2026-12-08",
-      "note": "The crate embeds fonts from emoji-icon-font and ships their licence as fonts/emoji-icon-font-mit-license.txt (fonts/egui-icons.txt names emoji-icon-font as the source of egui-icons.ttf). The commit in .cargo_vcs_info.json of the published crate (7c0b40402271e8d40cda69f87cf3c2617c2e4382, path_in_vcs crates/epaint_default_fonts) is not in the upstream repository (the same commit as egui 0.37.0's, which SockWorker's third-party/license-texts records as \"No commit found\" on GitHub), so the text is taken at the repository's release tag 0.37.0 (commit 841a328ba2dd8f6996beb7189ebb7fc00e668a2a \"Release 0.37.0\"). The published crate ships the same file byte for byte as fonts/emoji-icon-font-mit-license.txt, outside the crate root where licence files are looked for."
     }
   ]
 }
