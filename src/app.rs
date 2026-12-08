@@ -1294,6 +1294,7 @@ impl App {
                 .len()
             });
             drawn.filter_rows = filter_rows.inner;
+            drawn.filter_bottom = filter_rows.response.rect.bottom();
             // 영구 보기에서 이 자리에 안내문을 둘 때 같은 높이를 잡도록 기억한다.
             ui.data_mut(|d| {
                 d.insert_temp(
@@ -1308,12 +1309,14 @@ impl App {
                 .data(|d| d.get_temp::<(f32, usize)>(slot_id))
                 .unwrap_or((0.0, 0));
             drawn.filter_rows = rows;
-            ui.scope(|ui| {
+            // 위쪽에 맞춰 그린다 (남은 높이를 다 차지하는 배치는 쓰지 않는다): 글이 꺾이면 그만큼만 높아진다.
+            let slot = ui.scope(|ui| {
                 ui.set_min_height(height);
-                ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                let r =
                     ui.add(egui::Label::new(RichText::new(self.persistent_intro()).weak()).wrap());
-                });
+                drawn.intro = Some(r.rect);
             });
+            drawn.filter_bottom = slot.response.rect.bottom();
         }
         ui.add_space(4.0);
 
@@ -2991,6 +2994,10 @@ struct ToolbarDrawn {
     filter_rows: usize,
     /// 필터 줄 자리가 시작하는 y (영구 보기에서는 안내문이 그 자리에 선다).
     filter_top: f32,
+    /// 그 자리가 끝나는 y.
+    filter_bottom: f32,
+    /// 영구 보기의 안내문 글의 자리.
+    intro: Option<Rect>,
 }
 
 /// 대화 창의 자리와 버튼 줄 (화면 시험이 [취소][기본] 순서를 본다).
@@ -3939,6 +3946,70 @@ mod tests {
             }
         }
         assert!(scrolled_cases > 0, "no case is wider than the window");
+    }
+
+    /// 영구 보기: 필터 줄 자리의 안내문은 위쪽에 맞춰 서고, 자리의 높이는 "필터 줄 높이와 안내문 글 높이 중 큰 값"을
+    /// 넘지 않으며, 표(또는 프로필 목록)가 그 바로 아래에서 이어진다 (칠하지 않은 빈 영역이 없다). U-30.
+    /// 760·1080 폭, 한·영, 두 OS 꼴.
+    #[test]
+    fn the_persistent_intro_sits_in_the_filter_slot_and_the_list_follows() {
+        for linux in [false, true] {
+            for lang in [Lang::Ko, Lang::En] {
+                let _lang = i18n::test_lang(lang);
+                for width in [760.0, 1080.0] {
+                    let size = egui::vec2(width, 640.0);
+                    let ctx = screen_ctx();
+                    let mode = if linux {
+                        PersistentMode::Profiles
+                    } else {
+                        PersistentMode::Registry
+                    };
+                    let mut app = test_app(&ctx, linux, mode);
+                    let run = |app: &mut App| {
+                        let mut bar = ToolbarDrawn::default();
+                        let mut table = DrawnTable::default();
+                        for _ in 0..4 {
+                            pass_at(&ctx, size, |ui| {
+                                egui::Panel::top("toolbar").show(ui, |ui| bar = app.toolbar(ui));
+                                egui::CentralPanel::default().show(ui, |ui| {
+                                    table = match app.tab {
+                                        Tab::Active => app.active_table(ui),
+                                        Tab::Persistent => app.persistent_table(ui),
+                                    }
+                                });
+                            });
+                        }
+                        (bar, table)
+                    };
+                    let (active, _) = run(&mut app);
+                    let slot = active.filter_bottom - active.filter_top;
+                    app.tab = Tab::Persistent;
+                    let (bar, table) = run(&mut app);
+                    let at = format!("linux {linux} {lang:?} {width}");
+                    let intro = bar.intro.unwrap_or_else(|| panic!("{at}: no intro"));
+                    let height = bar.filter_bottom - bar.filter_top;
+                    assert!(
+                        height <= slot.max(intro.height()) + 0.5,
+                        "{at}: the slot is {height} high, the filter row {slot}, the text {}",
+                        intro.height()
+                    );
+                    assert!(
+                        (intro.top() - bar.filter_top).abs() < 6.0,
+                        "{at}: the text {intro:?} is not at the top of the slot {}",
+                        bar.filter_top
+                    );
+                    if let Some(head) = table.headings.first() {
+                        let gap = head.top() - bar.filter_bottom;
+                        // 프로필 목록은 머리 위에 이름과 이름표·값 줄이 먼저 온다.
+                        let most = if linux { 140.0 } else { 24.0 };
+                        assert!(
+                            (0.0..=most).contains(&gap),
+                            "{at}: the list starts {gap} below the slot"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// 영구 표 둘(Windows 레지스트리, Linux NM 프로필)도 LOG-1·LOG-2 를 지킨다.
