@@ -934,3 +934,53 @@ fn the_scanner_finds_literals_outside_comments_and_tests() {
     assert_eq!(lits[2].line, 6);
     assert_eq!(lits[5].line, 11);
 }
+
+/// 한국어 조사는 영문 낱말·숫자·닫는 괄호나 따옴표 바로 뒤에 붙여 쓴다 ("NetworkManager가", "NM이"). 영문·숫자·`)`·`]`·
+/// `'`·`"` 뒤의 " 가/이/는/은/를/을/의/에/로/와/과/도" 꼴이 없다. 자리표시(`{interface}`)는 받침을 알 수 없어 보지 않는다.
+#[test]
+fn korean_particles_follow_their_word_without_a_space() {
+    const PARTICLES: &[&str] = &[
+        "가", "이", "는", "은", "를", "을", "의", "에", "로", "와", "과", "도",
+    ];
+    for (k, v) in all(Lang::Ko) {
+        let chars: Vec<char> = v.chars().collect();
+        for (i, c) in chars.iter().enumerate() {
+            if *c != ' ' || i == 0 {
+                continue;
+            }
+            let before = chars[i - 1];
+            if !(before.is_ascii_alphanumeric() || matches!(before, ')' | ']' | '\'' | '"')) {
+                continue;
+            }
+            let rest: String = chars[i + 1..].iter().take(2).collect();
+            let word: String = rest.chars().take_while(|c| is_hangul(*c)).take(1).collect();
+            let after = chars.get(i + 2).copied();
+            let standalone = after.is_none_or(|c| !is_hangul(c));
+            assert!(
+                !(PARTICLES.contains(&word.as_str()) && standalone),
+                "{k}: a particle after a space in {v}"
+            );
+        }
+    }
+}
+
+/// G-68: 저장된 것을 없애는 일은 "삭제 / Delete" 로 쓴다. 한국어에 "지우다" 꼴이 없고(입력·기록을 비우는 "지우기"는
+/// 예외, G-28), 영구 라우트를 "영구 항목" 이라 부르지 않는다 (G-75). 영어는 remove 가 아니라 delete 다.
+#[test]
+fn deleting_is_worded_delete_everywhere() {
+    for (k, v) in all(Lang::Ko) {
+        let without_clear = v.replace("지우기", "");
+        for stem in ["지우", "지워", "지웠", "지울", "지웁", "지운"] {
+            assert!(!without_clear.contains(stem), "{k}: {stem} in {v}");
+        }
+        assert!(!v.contains("영구 항목"), "{k}: {v}");
+    }
+    for (k, v) in all(Lang::En) {
+        let lower = v.to_lowercase();
+        assert!(
+            !lower.contains("removed") && !lower.contains("removes"),
+            "{k}: {v}"
+        );
+        assert!(!lower.contains("persistent entry"), "{k}: {v}");
+    }
+}

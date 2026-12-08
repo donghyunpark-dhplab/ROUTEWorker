@@ -3516,7 +3516,7 @@ mod tests {
                 failed("x 실패"),
                 "error.persistent_removed_canceled"
             ),
-            failed("영구 항목을 지웠습니다 · x 실패")
+            failed("영구 라우트를 삭제했습니다 · x 실패")
         );
         let canceled = after_partial(
             "error.persistent_removed_but",
@@ -3526,7 +3526,7 @@ mod tests {
         assert!(canceled.is_auth_canceled());
         assert_eq!(
             canceled,
-            "영구 항목을 지웠습니다 · 인증을 취소해 지금 쓸 라우트는 추가하지 않았습니다"
+            "영구 라우트를 삭제했습니다 · 인증을 취소해 지금 쓸 라우트는 추가하지 않았습니다"
         );
         // 원문(툴팁)은 앞에 한 일을 붙여도 남는다.
         let with_detail = failed("x").with_detail("raw");
@@ -3555,7 +3555,7 @@ mod tests {
         assert!(canceled.is_auth_canceled());
         assert_eq!(
             canceled,
-            "영구 라우트로 저장했습니다 · 인증을 취소해 기존 라우트는 지우지 않았습니다"
+            "영구 라우트로 저장했습니다 · 인증을 취소해 기존 라우트는 삭제하지 않았습니다"
         );
         let _en = i18n::test_lang(Lang::En);
         assert_eq!(

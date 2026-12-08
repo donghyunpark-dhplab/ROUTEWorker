@@ -59,7 +59,7 @@ const KO: &[(&str, &str)] = &[
     ("filter.btn_show_disconnected", "연결 끊긴 인터페이스 포함"),
     (
         "filter.show_disconnected_tip_windows",
-        "route print 는 연결이 끊긴 인터페이스의 라우트를 보여 주지 않습니다",
+        "route print는 연결이 끊긴 인터페이스의 라우트를 보여 주지 않습니다",
     ),
     (
         "filter.show_disconnected_tip_linux",
@@ -68,7 +68,7 @@ const KO: &[(&str, &str)] = &[
     ("filter.table_main", "main 테이블"),
     (
         "filter.table_main_tip",
-        "main 라우팅 테이블만 봅니다 (ip route 와 같음)",
+        "main 라우팅 테이블만 봅니다 (ip route와 같음)",
     ),
     ("filter.table_all", "모든 테이블"),
     (
@@ -84,7 +84,7 @@ const KO: &[(&str, &str)] = &[
     ("banner.btn_restart_admin", "관리자로 다시 시작"),
     (
         "banner.restart_admin_tip",
-        "Windows 의 확인 창(UAC)을 거쳐 관리자 권한으로 다시 실행합니다",
+        "Windows의 확인 창(UAC)을 거쳐 관리자 권한으로 다시 실행합니다",
     ),
     (
         "banner.read_only_windows",
@@ -125,7 +125,7 @@ const KO: &[(&str, &str)] = &[
     ("table.table_name", "테이블 {table}"),
     ("table.hop_weight", "가중치 {weight}"),
     ("table.hop_link_down", "링크 내려감"),
-    ("table.ip_route_note", "ip route 의 원문 표기입니다"),
+    ("table.ip_route_note", "ip route의 원문 표기입니다"),
     // kind
     ("kind.system", "시스템"),
     ("kind.static", "정적"),
@@ -143,8 +143,8 @@ const KO: &[(&str, &str)] = &[
     ("form.netmask", "넷마스크 / 프리픽스"),
     (
         "form.netmask_tip",
-        "목적지 네트워크의 크기입니다. IPv4 는 넷마스크(255.255.255.0)나 프리픽스 길이(24), \
-         IPv6 는 프리픽스 길이(64)로 적습니다.",
+        "목적지 네트워크의 크기입니다. IPv4는 넷마스크(255.255.255.0)나 프리픽스 길이(24), \
+         IPv6는 프리픽스 길이(64)로 적습니다.",
     ),
     (
         "form.netmask_hint",
@@ -183,7 +183,7 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "form.ipv6_metric_zero",
-        "IPv6 메트릭 0 은 커널이 1024 로 저장합니다.",
+        "IPv6 메트릭 0은 커널이 1024로 저장합니다.",
     ),
     ("form.btn_add", "추가"),
     ("form.btn_apply", "변경 적용"),
@@ -253,11 +253,11 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "confirm.also_profile",
-        "NetworkManager 프로필에 저장된 라우트 {count}개는 프로필에서도 지웁니다 (그 인터페이스에 다시 적용합니다).",
+        "NetworkManager 프로필에 저장된 라우트 {count}개는 프로필에서도 삭제합니다 (그 인터페이스에 다시 적용합니다).",
     ),
     (
         "confirm.also_profile_one",
-        "NetworkManager 프로필에 저장된 라우트 {count}개는 프로필에서도 지웁니다 (그 인터페이스에 다시 적용합니다).",
+        "NetworkManager 프로필에 저장된 라우트 {count}개는 프로필에서도 삭제합니다 (그 인터페이스에 다시 적용합니다).",
     ),
     (
         "confirm.default_route_warning",
@@ -316,7 +316,7 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "confirm.profile_delete_question",
-        "NetworkManager 프로필 '{profile}' 에서 다음 항목을 삭제할까요?",
+        "NetworkManager 프로필 '{profile}'에서 다음 항목을 삭제할까요?",
     ),
     (
         "confirm.profile_delete_inactive",
@@ -324,7 +324,7 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "confirm.profile_delete_active",
-        "NetworkManager 프로필에 저장한 뒤 그 인터페이스에 바로 다시 적용하므로, 이 라우트는 활성 라우트에서도 지워집니다.",
+        "NetworkManager 프로필에 저장한 뒤 그 인터페이스에 바로 다시 적용하므로, 이 라우트는 활성 라우트에서도 삭제됩니다.",
     ),
     (
         "confirm.profile_summary",
@@ -333,7 +333,7 @@ const KO: &[(&str, &str)] = &[
     // persistent
     (
         "persistent.registry_intro",
-        "재부팅 후에도 유지되는 IPv4 라우트입니다 (route -p 와 같은 레지스트리 저장소). \
+        "재부팅 후에도 유지되는 IPv4 라우트입니다 (route -p와 같은 레지스트리 저장소). \
          여기서 삭제해도 현재 활성 라우트는 그대로 남습니다.",
     ),
     ("persistent.registry_empty", "영구 라우트가 없습니다."),
@@ -349,13 +349,13 @@ const KO: &[(&str, &str)] = &[
     ("persistent.col_table_attrs", "테이블·속성"),
     (
         "persistent.nm_attrs_note",
-        "NetworkManager route-data 의 원문 표기입니다",
+        "NetworkManager route-data의 원문 표기입니다",
     ),
     (
         "persistent.nm_intro",
         "NetworkManager 연결 프로필에 저장된 라우트입니다 (재부팅 후에도 유지). \
-         프로필에 저장하거나 삭제하면 NetworkManager 가 그 인터페이스에 바로 다시 적용하므로, \
-         여기서 삭제하면 활성 라우트도 함께 지워집니다.",
+         프로필에 저장하거나 삭제하면 NetworkManager가 그 인터페이스에 바로 다시 적용하므로, \
+         여기서 삭제하면 활성 라우트도 함께 삭제됩니다.",
     ),
     (
         "persistent.nm_empty",
@@ -684,7 +684,7 @@ const EN: &[(&str, &str)] = &[
     (
         "confirm.profile_delete_active",
         "The change is saved to the NetworkManager profile and reapplied to that interface right away, \
-         so this route is also removed from active routes.",
+         so this route is also deleted from active routes.",
     ),
     (
         "confirm.profile_summary",
@@ -715,7 +715,7 @@ const EN: &[(&str, &str)] = &[
         "persistent.nm_intro",
         "Routes saved in NetworkManager connection profiles (kept after reboot). \
          Saving to or deleting from a profile makes NetworkManager reapply it to that interface right away, \
-         so deleting here also removes the active route.",
+         so deleting here also deletes the active route.",
     ),
     (
         "persistent.nm_empty",

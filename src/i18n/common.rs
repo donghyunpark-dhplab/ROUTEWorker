@@ -1,7 +1,7 @@
 //! 두 OS 공통: `common.*`, `about.*`, `settings.*`, 상태 표시줄(`status.*`, `result.*`, `error.*`), 작업 이름(`op.*`).
 //!
-//! 상태 표시줄에 나오는 값은 RULES STS-1 을 지킨다: 항목은 " · " 로 잇고, 쌍점과 끝 마침표가 없다.
-//! 실패는 `error.op_failed` 의 틀 "{op} 실패 · {reason}" / "Could not {op} · {reason}" 로 묶는다
+//! 상태 표시줄에 나오는 값은 RULES STS-1을 지킨다: 항목은 " · "로 잇고, 쌍점과 끝 마침표가 없다.
+//! 실패는 `error.op_failed` 의 틀 "{op} 실패 · {reason}" / "Could not {op} · {reason}"로 묶는다
 //! (영어 `op.*` 는 동사구). 일부를 적용한 뒤의 실패는 "{한 일} · {오류}" 두 항목으로 나눈다.
 
 use super::Area;
@@ -125,15 +125,15 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "error.persistent_removed_but",
-        "영구 항목을 지웠습니다 · {error}",
+        "영구 라우트를 삭제했습니다 · {error}",
     ),
     (
         "error.persistent_removed_canceled",
-        "영구 항목을 지웠습니다 · 인증을 취소해 지금 쓸 라우트는 추가하지 않았습니다",
+        "영구 라우트를 삭제했습니다 · 인증을 취소해 지금 쓸 라우트는 추가하지 않았습니다",
     ),
     (
         "error.persistent_saved_canceled",
-        "영구 라우트로 저장했습니다 · 인증을 취소해 기존 라우트는 지우지 않았습니다",
+        "영구 라우트로 저장했습니다 · 인증을 취소해 기존 라우트는 삭제하지 않았습니다",
     ),
     (
         "error.persistent_saved_delete_failed",
@@ -145,7 +145,7 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "error.new_added_canceled",
-        "새 라우트를 추가했습니다 · 인증을 취소해 기존 라우트는 지우지 않았습니다",
+        "새 라우트를 추가했습니다 · 인증을 취소해 기존 라우트는 삭제하지 않았습니다",
     ),
     (
         "error.job_thread_died",
@@ -173,7 +173,7 @@ const KO: &[(&str, &str)] = &[
     ("op.nm_read", "NetworkManager 조회"),
     ("op.nm_read_devices", "NetworkManager 인터페이스 조회"),
     ("op.nm_read_profiles", "NetworkManager 연결 프로필 조회"),
-    ("op.apply_now", "{interface} 에 바로 적용"),
+    ("op.apply_now", "{interface}에 바로 적용"),
 ];
 
 const EN: &[(&str, &str)] = &[
@@ -289,11 +289,11 @@ const EN: &[(&str, &str)] = &[
     ),
     (
         "error.persistent_removed_but",
-        "Removed the persistent entry · {error}",
+        "Deleted the persistent route · {error}",
     ),
     (
         "error.persistent_removed_canceled",
-        "Removed the persistent entry · Authentication was canceled, so the non-persistent route was not added",
+        "Deleted the persistent route · Authentication was canceled, so the non-persistent route was not added",
     ),
     (
         "error.persistent_saved_canceled",

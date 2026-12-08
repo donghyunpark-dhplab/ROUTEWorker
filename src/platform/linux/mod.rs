@@ -281,6 +281,11 @@ fn type_text(kind: u8) -> Option<String> {
     }
 }
 
+/// 막힌 이유 문구에 넣는 종류 이름: 표의 "유형" 열과 같은 사전 값이다 (G-83).
+fn type_label(kind: u8) -> String {
+    type_text(kind).unwrap_or_else(|| type_name(kind))
+}
+
 /// 이 라우트를 편집할 수 없는 이유 (화면은 버튼을 끄고 이 문구를 보인다).
 pub fn edit_block_reason(route: &Route, all: &[Route]) -> Option<String> {
     let raw = &route.raw;
@@ -291,7 +296,7 @@ pub fn edit_block_reason(route: &Route, all: &[Route]) -> Option<String> {
         ));
     }
     if raw.kind != RTN_UNICAST {
-        return Some(tf("linux.no_edit_type", &[("type", &type_name(raw.kind))]));
+        return Some(tf("linux.no_edit_type", &[("type", &type_label(raw.kind))]));
     }
     if !raw.hops.is_empty() {
         return Some(t("linux.no_edit_multipath").to_owned());
@@ -324,7 +329,7 @@ pub fn delete_block_reason(route: &Route) -> Option<String> {
     if raw.kind != RTN_UNICAST {
         return Some(tf(
             "linux.no_delete_type",
-            &[("type", &type_name(raw.kind))],
+            &[("type", &type_label(raw.kind))],
         ));
     }
     if raw.protocol == netlink::PROTO_UNSPEC {

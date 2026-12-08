@@ -499,7 +499,7 @@ mod tests {
         assert!(canceled.is_auth_canceled());
         assert_eq!(
             canceled,
-            "새 라우트를 추가했습니다 · 인증을 취소해 기존 라우트는 지우지 않았습니다"
+            "새 라우트를 추가했습니다 · 인증을 취소해 기존 라우트는 삭제하지 않았습니다"
         );
 
         let _en = i18n::test_lang(Lang::En);

@@ -1,7 +1,7 @@
 //! Linux 전용 (`platform/linux/**`): 막힌 이유·폼 안내(`linux.*`), 편집 도우미(`helper.*`),
 //! NetworkManager(`nm.*`), 커널 라우트 종류(`type.*`).
 //!
-//! 도우미의 errno 는 여기 문구로 보이고, 도우미가 보낸 영어 원문은 툴팁에만 둔다(PM 답 14).
+//! 도우미의 errno는 여기 문구로 보이고, 도우미가 보낸 영어 원문은 툴팁에만 둔다(PM 답 14).
 //! 오류 틀(`error.op_failed`)의 이유로 들어가 상태 표시줄에 보이는 값은 끝 마침표·쌍점이 없다(STS-1).
 
 use super::Area;
@@ -21,7 +21,7 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "linux.no_edit_table",
-        "main 이 아닌 테이블({table})의 라우트는 편집할 수 없습니다",
+        "main이 아닌 테이블({table})의 라우트는 편집할 수 없습니다",
     ),
     ("linux.no_edit_type", "{type} 라우트는 편집할 수 없습니다"),
     (
@@ -34,7 +34,7 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "linux.no_edit_tos",
-        "TOS 가 지정된 라우트는 편집할 수 없습니다",
+        "TOS가 지정된 라우트는 편집할 수 없습니다",
     ),
     (
         "linux.no_edit_duplicate",
@@ -42,12 +42,12 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "linux.no_delete_table",
-        "main 이 아닌 테이블({table})의 라우트는 지울 수 없습니다",
+        "main이 아닌 테이블({table})의 라우트는 삭제할 수 없습니다",
     ),
-    ("linux.no_delete_type", "{type} 라우트는 지울 수 없습니다"),
+    ("linux.no_delete_type", "{type} 라우트는 삭제할 수 없습니다"),
     (
         "linux.no_delete_unspec",
-        "프로토콜이 지정되지 않은 라우트는 정확히 지정해 지울 수 없습니다",
+        "프로토콜이 지정되지 않은 라우트는 정확히 지정해 삭제할 수 없습니다",
     ),
     ("linux.not_supported", "Linux 판에서는 지원하지 않습니다"),
     (
@@ -61,7 +61,7 @@ const KO: &[(&str, &str)] = &[
     // linux: 폼·영구 탭 안내
     (
         "linux.nm_managed_warning",
-        "NetworkManager 가 관리하는 인터페이스입니다. NM 이 다시 적용하거나 재연결할 때 이 라우트는 사라집니다. \
+        "NetworkManager가 관리하는 인터페이스입니다. NM이 다시 적용하거나 재연결할 때 이 라우트는 사라집니다. \
          남기려면 영구 라우트를 켜세요.",
     ),
     (
@@ -83,8 +83,8 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "linux.reapply_warning",
-        "프로필에 저장한 뒤 {interface} 에 다시 적용(Reapply)합니다. 이때 {interface} 의 라우트 가운데 \
-         프로필에 없는 것(지금만 추가한 라우트 등)은 지워집니다.",
+        "프로필에 저장한 뒤 {interface}에 다시 적용(Reapply)합니다. 이때 {interface}의 라우트 가운데 \
+         프로필에 없는 것(지금만 추가한 라우트 등)은 삭제됩니다.",
     ),
     (
         "linux.save_target_new",
@@ -129,7 +129,7 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "helper.not_installed",
-        "편집 도우미({path})나 pkexec 가 없어 라우트를 바꿀 수 없습니다 (읽기 전용)",
+        "편집 도우미({path})나 pkexec가 없어 라우트를 바꿀 수 없습니다 (읽기 전용)",
     ),
     (
         "helper.errno_exists",
@@ -137,7 +137,7 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "helper.errno_not_found",
-        "해당 라우트를 찾을 수 없습니다. 이미 지워졌거나 바뀌었을 수 있습니다 (새로 고침 후 다시 시도하세요)",
+        "해당 라우트를 찾을 수 없습니다. 이미 삭제되었거나 바뀌었을 수 있습니다 (새로 고침 후 다시 시도하세요)",
     ),
     (
         "helper.errno_unreachable",
@@ -183,27 +183,27 @@ const KO: &[(&str, &str)] = &[
     // nm: 영구로 저장할 수 없는 이유 (폼, 상태 표시줄)
     (
         "nm.unknown_device",
-        "NetworkManager 가 모르는 인터페이스입니다. 영구 라우트로 저장할 수 없습니다",
+        "NetworkManager가 모르는 인터페이스입니다. 영구 라우트로 저장할 수 없습니다",
     ),
     (
         "nm.unmanaged_device",
-        "{interface} 은(는) NetworkManager 가 관리하지 않는 인터페이스입니다 (systemd-networkd, ifupdown 등). \
+        "{interface} 은(는) NetworkManager가 관리하지 않는 인터페이스입니다 (systemd-networkd, ifupdown 등). \
          영구 라우트로 저장할 수 없습니다",
     ),
     (
         "nm.no_active_profile",
-        "{interface} 에 활성 연결 프로필이 없습니다. 연결을 먼저 활성화하세요",
+        "{interface}에 활성 연결 프로필이 없습니다. 연결을 먼저 활성화하세요",
     ),
     (
         "nm.external_blocked",
         "{interface} 은(는) NetworkManager 밖에서 설정된 인터페이스입니다(외부 연결 '{connection}'). \
-         이 연결을 저장하면 NetworkManager 가 인터페이스를 내리고 주소·라우트를 지우므로 영구 라우트로 저장하지 않습니다. \
+         이 연결을 저장하면 NetworkManager가 인터페이스를 내리고 주소·라우트를 삭제하므로 영구 라우트로 저장하지 않습니다. \
          NetworkManager 프로필로 연결한 뒤 다시 시도하세요",
     ),
     (
         "nm.external_refused",
         "NetworkManager 밖에서 설정된 인터페이스의 외부 연결이라 프로필에 저장하지 않습니다 \
-         (저장하면 NetworkManager 가 인터페이스를 내립니다)",
+         (저장하면 NetworkManager가 인터페이스를 내립니다)",
     ),
     (
         "nm.profile_saved_but",
@@ -216,7 +216,7 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "nm.route_data_build_failed",
-        "route-data 를 만들지 못했습니다 · {error}",
+        "route-data를 만들지 못했습니다 · {error}",
     ),
     (
         "nm.attrs_not_addable",
@@ -241,12 +241,12 @@ const KO: &[(&str, &str)] = &[
     // nm: D-Bus 오류
     (
         "nm.err_not_authorized",
-        "권한이 없습니다. NetworkManager 가 관리자 인증을 거부했습니다 \
+        "권한이 없습니다. NetworkManager가 관리자 인증을 거부했습니다 \
          (인증 창을 취소했거나, 이 사용자에게 네트워크 설정을 바꿀 권한이 없습니다)",
     ),
     (
         "nm.err_invalid_setting",
-        "NetworkManager 가 연결 설정을 받아들이지 않았습니다 ({detail})",
+        "NetworkManager가 연결 설정을 받아들이지 않았습니다 ({detail})",
     ),
     (
         "nm.err_read_only",
@@ -258,7 +258,7 @@ const KO: &[(&str, &str)] = &[
     ),
     (
         "nm.err_unknown",
-        "연결 프로필이나 인터페이스를 찾지 못했습니다 (그사이 지워졌을 수 있습니다). 새로 고친 뒤 다시 시도하세요",
+        "연결 프로필이나 인터페이스를 찾지 못했습니다 (그사이 삭제되었을 수 있습니다). 새로 고친 뒤 다시 시도하세요",
     ),
     (
         "nm.err_not_active",
@@ -268,10 +268,10 @@ const KO: &[(&str, &str)] = &[
         "nm.err_incompatible",
         "다시 적용(Reapply)할 수 없는 변경이 프로필에 있습니다. 연결을 다시 활성화하면 적용됩니다 ({detail})",
     ),
-    ("nm.err_not_running", "NetworkManager 가 실행 중이 아닙니다"),
+    ("nm.err_not_running", "NetworkManager가 실행 중이 아닙니다"),
     (
         "nm.err_no_reply",
-        "NetworkManager 가 응답하지 않습니다 (인증 창이 오래 열려 있었을 수 있습니다)",
+        "NetworkManager가 응답하지 않습니다 (인증 창이 오래 열려 있었을 수 있습니다)",
     ),
 ];
 
@@ -346,7 +346,7 @@ const EN: &[(&str, &str)] = &[
     (
         "linux.reapply_warning",
         "After saving to the profile, it is reapplied to {interface} (Reapply). \
-         Routes on {interface} that are not in the profile (such as non-persistent routes) are removed.",
+         Routes on {interface} that are not in the profile (such as non-persistent routes) are deleted.",
     ),
     (
         "linux.save_target_new",
@@ -459,7 +459,7 @@ const EN: &[(&str, &str)] = &[
     (
         "nm.external_blocked",
         "{interface} was set up outside NetworkManager (external connection '{connection}'). \
-         Saving this connection would make NetworkManager take the interface down and remove its addresses and routes, \
+         Saving this connection would make NetworkManager take the interface down and delete its addresses and routes, \
          so it is not saved as a persistent route. Connect with a NetworkManager profile and try again",
     ),
     (
