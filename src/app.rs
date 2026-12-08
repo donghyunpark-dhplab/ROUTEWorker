@@ -274,6 +274,8 @@ pub struct App {
 
     form: Option<RouteForm>,
     confirm: Option<Confirm>,
+    /// 기본 경로 삭제 확인 창의 처음 초점을 [취소]에 둔 뒤인지 (창이 닫히면 지운다).
+    confirm_focus_done: bool,
     about_open: bool,
     /// "정보" 대화 상자를 처음 열 때 만든다: (앱 아이콘, 회사 로고).
     /// (앱 아이콘, 밝은 배경용 로고, 어두운 배경용 로고)
@@ -367,6 +369,22 @@ fn after(key: &str, error: Error) -> Error {
 /// "{작업} 실패 · {이유}" (`op` 는 작업 이름의 사전 키).
 fn op_failed(op: &str, reason: &str) -> Error {
     Error::failed(tf("error.op_failed", &[("op", t(op)), ("reason", reason)]))
+}
+
+/// 이번 패스에 `rect` 자리에 그려진 누를 수 있는 위젯에 키보드 초점을 둔다. 초점이 실제로 그 위젯에 있으면 true
+/// (창이 처음 나타나는 패스에는 아직 안 그려졌을 수 있어 다음 패스에 다시 한다).
+fn focus_widget_at(ctx: &egui::Context, rect: Rect) -> bool {
+    let id = ctx.viewport(|v| {
+        v.this_pass
+            .widgets
+            .layers()
+            .flat_map(|(_, widgets)| widgets.iter())
+            .find(|w| w.sense.senses_click() && w.enabled && w.rect == rect)
+            .map(|w| w.id)
+    });
+    let Some(id) = id else { return false };
+    ctx.memory_mut(|m| m.request_focus(id));
+    ctx.memory(|m| m.has_focus(id))
 }
 
 /// 단축키 툴팁: "{동작} ({키})" (사전 `common.shortcut_tip`).
@@ -636,7 +654,8 @@ fn comeback_entries(routes: &[&Route]) -> Vec<(&'static str, String, bool)> {
         (kernel, "confirm.comeback_kernel", true),
         (leased, "confirm.comeback_leased", true),
         (other, "confirm.comeback_other", true),
-        (manual, "confirm.comeback_manual", false),
+        // 다시 생기지 않는다는 것도 되돌릴 수 없는 결과라 경고다.
+        (manual, "confirm.comeback_manual", true),
     ]
     .into_iter()
     .filter(|(n, _, _)| *n > 0)
@@ -750,6 +769,7 @@ impl App {
             selected: Selection::default(),
             form: None,
             confirm: None,
+            confirm_focus_done: false,
             about_open: false,
             about_textures: None,
             settings_open: false,
@@ -1329,8 +1349,7 @@ impl App {
             // 위쪽에 맞춰 그린다 (남은 높이를 다 차지하는 배치는 쓰지 않는다): 글이 꺾이면 그만큼만 높아진다.
             let slot = ui.scope(|ui| {
                 ui.set_min_height(height);
-                let r =
-                    ui.add(egui::Label::new(RichText::new(self.persistent_intro()).weak()).wrap());
+                let r = ui.add(egui::Label::new(self.persistent_intro()).wrap());
                 drawn.intro = Some(r.rect);
             });
             drawn.filter_bottom = slot.response.rect.bottom();
@@ -1630,6 +1649,13 @@ impl App {
 
     /// 상태 표시줄의 개수: "[선택 N개 · ]M개 중 K개 표시[ · 영구 N개]" (항목 구분 " · ", STS-1).
     fn status_counts(&self) -> String {
+        // 영구 보기에서는 활성 표의 개수를 빼고 영구 보기의 개수만 보인다.
+        if self.tab == Tab::Persistent {
+            return tf(
+                "status.persistent",
+                &[("count", &self.persistent_count().to_string())],
+            );
+        }
         let selected = self.selected_routes().len();
         let mut items = Vec::new();
         if selected > 0 {
@@ -2521,7 +2547,12 @@ impl App {
             );
         });
         if self.caps.interface_metric {
-            grid.hint(ui, t("form.metric_effective_note"));
+            // 메트릭 설명은 보통 글자색이다 (크레이트 `hint` 는 흐린 글이라 쓰지 않는다).
+            grid.below(ui, |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(t("form.metric_effective_note")).small()).wrap(),
+                )
+            });
         }
         if self.caps.persistent {
             grid.row(ui, labels[5], None, None, |ui| {
@@ -2594,7 +2625,10 @@ impl App {
     /// 삭제 확인 창 (`worker_ui::dialog::Dialog`): 목록이 있어 `confirm` 대신 창 틀을 쓴다. 물음은 머리에 두고
     /// 목록·안내는 본문이다. 앱 창이 작을 때만 본문이 스크롤한다 (WIN-1). [취소][삭제] (BTN-3).
     fn confirm_dialog(&mut self, ctx: &egui::Context) -> Option<DialogDrawn> {
-        let confirm = self.confirm.take()?;
+        let Some(confirm) = self.confirm.take() else {
+            self.confirm_focus_done = false;
+            return None;
+        };
         let title = match &confirm {
             Confirm::DeleteRoutes(routes) if routes.len() > 1 => tf(
                 "confirm.delete_many_title",
@@ -2632,6 +2666,13 @@ impl App {
             scrolls: s.scrolls,
             content,
         });
+        // 기본 경로가 들어 있으면 처음 초점은 [취소]다: Enter 로 바로 삭제되지 않게 한다. 기본 버튼은 그대로 하나다.
+        if let (Some(d), Confirm::DeleteRoutes(routes)) = (&drawn, &confirm)
+            && !self.confirm_focus_done
+            && routes.iter().any(Route::is_default)
+        {
+            self.confirm_focus_done = focus_widget_at(ctx, d.cancel);
+        }
         match shown.and_then(|s| s.answer) {
             Some(Answer::Primary) => {
                 let job: Job = match confirm {
@@ -2688,7 +2729,8 @@ impl App {
                 let mut notes: Vec<Note> = Vec::new();
                 let persistent = routes.iter().filter(|r| self.is_persistent(r)).count();
                 if persistent > 0 {
-                    notes.push(Note::Plain(tn(
+                    // 영구 라우트도 함께 삭제된다: 고른 라우트 밖에 미치는 결과라 경고다.
+                    notes.push(Note::Warning(tn(
                         match self.caps.persistent_mode {
                             PersistentMode::Registry => "confirm.also_registry",
                             PersistentMode::Profiles => "confirm.also_profile",
@@ -2738,15 +2780,13 @@ impl App {
             Confirm::ProfileEntry(e) => {
                 summary(ui, e.summary());
                 ui.add_space(DIALOG_GROUP_GAP);
-                // Windows 와 달리 활성 라우트도 지워진다 (Reapply, docs/LINUX.md 6절).
-                Note::Hint(
-                    t(if e.if_indexes.is_empty() {
-                        "confirm.profile_delete_inactive"
-                    } else {
-                        "confirm.profile_delete_active"
-                    })
-                    .to_owned(),
-                )
+                // Windows 와 달리 활성 라우트도 삭제된다 (Reapply, docs/LINUX.md 6절): 활성 라우트에 미치면 경고,
+                // 활성 라우트가 바뀌지 않는다는 사실 안내는 안내다.
+                if e.if_indexes.is_empty() {
+                    Note::Hint(t("confirm.profile_delete_inactive").to_owned())
+                } else {
+                    Note::Warning(t("confirm.profile_delete_active").to_owned())
+                }
                 .show(ui);
             }
         }
@@ -3117,9 +3157,7 @@ impl GatewayCell {
 
 /// 대화 창·폼의 안내 한 줄.
 enum Note {
-    /// 보통 글자.
-    Plain(String),
-    /// 흐린 안내.
+    /// 안내 (보통 글자색).
     Hint(String),
     /// 경고 아이콘과 경고 글자색.
     Warning(String),
@@ -3132,11 +3170,9 @@ enum Note {
 impl Note {
     fn show(&self, ui: &mut egui::Ui) {
         match self {
-            Note::Plain(text) => {
-                ui.add(egui::Label::new(text).wrap());
-            }
+            // 안내도 보통 글자색이다: 흐린 글은 쓰지 않는다 (경고 뜻의 문장이 흐려지지 않게).
             Note::Hint(text) => {
-                ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
+                ui.add(egui::Label::new(text).wrap());
             }
             Note::Warning(text) => {
                 warning_label(ui, text);
@@ -3419,7 +3455,7 @@ mod tests {
         assert!(notes[0].0.contains("proto kernel") && notes[0].0.contains("2개") && notes[0].1);
         assert!(notes[1].0.contains("DHCP·RA") && notes[1].0.contains("2개") && notes[1].1);
         assert!(notes[2].0.contains("그 밖의") && notes[2].0.contains("1개") && notes[2].1);
-        assert!(notes[3].0.contains("정적·수동") && notes[3].0.contains("2개") && !notes[3].1);
+        assert!(notes[3].0.contains("정적·수동") && notes[3].0.contains("2개") && notes[3].1);
         // Windows 의 "다시 생길 수 있음" 문구는 쓰지 않는다.
         assert!(notes.iter().all(|(t, _)| !t.contains("시스템이 자동으로")));
         assert!(
@@ -3577,8 +3613,187 @@ mod tests {
         );
         assert_eq!(
             shortcut_tip(t("common.btn_delete"), text::KEY_DELETE),
-            "Delete (Delete)"
+            "Delete (Del)"
         );
+        drop(_en);
+        assert_eq!(
+            shortcut_tip(t("common.btn_delete"), text::KEY_DELETE),
+            "삭제 (Del)"
+        );
+    }
+
+    /// 영구 보기의 상태 표시줄 개수는 영구 보기의 개수만이다: 활성 표의 "N개 중 K개 표시" 와 선택 수를 빼고 (두 OS 꼴,
+    /// 한·영). 활성 보기에는 그대로 있다.
+    #[test]
+    fn the_status_counts_of_the_persistent_view_leave_out_the_active_table() {
+        for linux in [false, true] {
+            for lang in [Lang::Ko, Lang::En] {
+                let _lang = i18n::test_lang(lang);
+                let ctx = screen_ctx();
+                let mode = if linux {
+                    PersistentMode::Profiles
+                } else {
+                    PersistentMode::Registry
+                };
+                let mut app = test_app(&ctx, linux, mode);
+                let keys: Vec<RouteKey> = app.routes.iter().map(Route::key).collect();
+                app.selected.select_all(&keys);
+                let shown = tf(
+                    "status.shown",
+                    &[
+                        ("shown", &app.visible_routes().len().to_string()),
+                        ("total", &app.routes.len().to_string()),
+                    ],
+                );
+                let persistent = tf(
+                    "status.persistent",
+                    &[("count", &app.persistent_count().to_string())],
+                );
+                let at = format!("linux {linux} {lang:?}");
+                app.tab = Tab::Active;
+                assert!(app.status_counts().contains(&shown), "{at}");
+                app.tab = Tab::Persistent;
+                assert_eq!(app.status_counts(), persistent, "{at}");
+            }
+        }
+    }
+
+    /// 경고·안내·메트릭 설명·영구 보기 안내문은 흐린 글(weak)로 그리지 않는다. 확인 창의 안내(`Note`), 도구 줄의
+    /// 영구 보기 안내문, 새 라우트 창의 모든 글을 본다.
+    #[test]
+    fn warnings_and_hints_are_not_drawn_in_the_weak_colour() {
+        fn texts(out: &egui::FullOutput) -> Vec<(String, egui::Color32)> {
+            let mut found = Vec::new();
+            for clipped in &out.shapes {
+                let mut stack = vec![&clipped.shape];
+                while let Some(shape) = stack.pop() {
+                    match shape {
+                        egui::Shape::Vec(v) => stack.extend(v),
+                        egui::Shape::Text(t) => {
+                            for section in &t.galley.job.sections {
+                                found.push((t.galley.text().to_owned(), section.format.color));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            found
+        }
+        for lang in [Lang::Ko, Lang::En] {
+            let _lang = i18n::test_lang(lang);
+            for linux in [false, true] {
+                let mode = if linux {
+                    PersistentMode::Profiles
+                } else {
+                    PersistentMode::Registry
+                };
+                let ctx = screen_ctx();
+                let weak = ctx.global_style().visuals.weak_text_color();
+                let mut app = test_app(&ctx, linux, mode);
+                let at = format!("{lang:?} linux {linux}");
+                // 안내·경고 문장 (확인 창과 폼이 쓰는 `Note`).
+                let out = pass(&ctx, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        for note in [
+                            Note::Hint("hint note".into()),
+                            Note::Warning("warning note".into()),
+                            Note::WarningRaw("raw warning note".into()),
+                        ] {
+                            note.show(ui);
+                        }
+                    });
+                });
+                for (text, color) in texts(&out) {
+                    assert!(color != weak, "{at}: {text:?} is weak");
+                }
+                // 영구 보기의 안내문 (도구 줄의 필터 줄 자리).
+                app.tab = Tab::Persistent;
+                let mut out = None;
+                for _ in 0..4 {
+                    out = Some(pass(&ctx, |ui| {
+                        egui::Panel::top("toolbar").show(ui, |ui| {
+                            app.toolbar(ui);
+                        });
+                    }));
+                }
+                let intro = t(if linux {
+                    "persistent.nm_intro"
+                } else {
+                    "persistent.registry_intro"
+                });
+                let found = texts(&out.unwrap());
+                assert!(
+                    found
+                        .iter()
+                        .any(|(text, color)| text.contains(intro) && *color != weak),
+                    "{at}: the intro is missing or weak"
+                );
+                // 새 라우트 창 전체 (메트릭 설명과 미리 보기 포함).
+                app.tab = Tab::Active;
+                app.form = Some(RouteForm::new());
+                let mut out = None;
+                for _ in 0..4 {
+                    out = Some(pass(&ctx, |ui| {
+                        app.form_dialog(ui.ctx());
+                    }));
+                }
+                // 입력 칸의 자리표시 글(예: "예: 10.0.0.0")은 입력 칸의 모양이라 흐린 글이다.
+                let placeholders = [
+                    t("form.destination_hint"),
+                    t("form.netmask_hint"),
+                    t("form.gateway_hint"),
+                ];
+                for (text, color) in texts(&out.unwrap()) {
+                    if placeholders.iter().any(|p| text.contains(p)) {
+                        continue;
+                    }
+                    assert!(color != weak, "{at}: form text {text:?} is weak");
+                }
+            }
+        }
+    }
+
+    /// 지울 라우트에 기본 경로가 있으면 확인 창의 처음 초점은 [취소]다 (Enter 로 바로 삭제되지 않게). 없으면 초점을
+    /// 두지 않는다. 강조 채움 기본 버튼은 그대로 하나다 (BTN-2).
+    #[test]
+    fn deleting_a_default_route_focuses_cancel_first() {
+        for default in [true, false] {
+            let ctx = screen_ctx();
+            let mut app = test_app(&ctx, false, PersistentMode::Registry);
+            let routes: Vec<Route> = app
+                .routes
+                .iter()
+                .filter(|r| r.is_default() == default)
+                .take(2)
+                .cloned()
+                .collect();
+            assert!(!routes.is_empty(), "default {default}");
+            app.confirm = Some(Confirm::DeleteRoutes(routes));
+            let mut drawn = None;
+            for _ in 0..6 {
+                pass(&ctx, |ui| drawn = app.confirm_dialog(ui.ctx()));
+            }
+            let drawn = drawn.expect("the confirmation is open");
+            let focused = ctx.memory(|m| m.focused());
+            if default {
+                let id = focused.expect("cancel has the focus");
+                let rect = ctx.viewport(|v| v.this_pass.widgets.get(id).map(|w| w.rect));
+                assert_eq!(rect, Some(drawn.cancel), "the focus is on [Cancel]");
+            } else {
+                let on_buttons = focused.is_some_and(|id| {
+                    ctx.viewport(|v| v.this_pass.widgets.get(id).map(|w| w.rect))
+                        .is_some_and(|r| r == drawn.cancel || r == drawn.primary)
+                });
+                assert!(!on_buttons, "no first focus without a default route");
+            }
+            // 그 뒤 창을 닫고 다시 열면 다시 처음 초점을 둔다.
+            app.confirm = None;
+            pass(&ctx, |ui| {
+                app.confirm_dialog(ui.ctx());
+            });
+            assert!(!app.confirm_focus_done);
+        }
     }
 
     #[test]
@@ -4387,6 +4602,113 @@ mod tests {
                     drawn.items
                 );
             }
+        }
+    }
+
+    /// 되돌릴 수 없거나 다른 라우트에 미치는 결과의 안내는 경고 글자색으로 그려진다 (활성 라우트도 삭제됨, 다시 생기지
+    /// 않음, 영구 라우트도 함께 삭제됨). 활성 라우트가 바뀌지 않는다는 사실 안내는 경고가 아니다. 한·영.
+    #[test]
+    fn irreversible_or_spreading_results_are_drawn_as_warnings() {
+        /// 확인 창을 그리고 `text` 가 든 글의 색들을 돌려준다 (경고 색은 따로 돌려준다).
+        fn colours_of(
+            ctx: &egui::Context,
+            app: &mut App,
+            confirm: Confirm,
+            text: &str,
+        ) -> (Vec<egui::Color32>, egui::Color32) {
+            app.confirm = Some(confirm);
+            let mut warn = egui::Color32::PLACEHOLDER;
+            let mut out = None;
+            for _ in 0..6 {
+                out = Some(pass(ctx, |ui| {
+                    warn = palette_of(ui).warn_text;
+                    app.confirm_dialog(ui.ctx());
+                }));
+            }
+            let mut found = Vec::new();
+            for clipped in &out.unwrap().shapes {
+                let mut stack = vec![&clipped.shape];
+                while let Some(shape) = stack.pop() {
+                    match shape {
+                        egui::Shape::Vec(v) => stack.extend(v),
+                        egui::Shape::Text(t) if t.galley.text().contains(text) => {
+                            found.extend(t.galley.job.sections.iter().map(|s| s.format.color));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            app.confirm = None;
+            pass(ctx, |ui| {
+                app.confirm_dialog(ui.ctx());
+            });
+            (found, warn)
+        }
+        let entry = |if_indexes: Vec<u32>| PersistentEntry {
+            dest: "203.0.113.0".parse().unwrap(),
+            prefix_len: 24,
+            gateway: None,
+            metric: None,
+            table: None,
+            attrs: Vec::new(),
+            group: "Office LAN".into(),
+            group_id: "uuid-1".into(),
+            id: "nm|uuid-1|203.0.113.0".into(),
+            if_indexes,
+        };
+        for lang in [Lang::Ko, Lang::En] {
+            let _lang = i18n::test_lang(lang);
+            // 그 라우트가 다시 생기지 않는다 (Linux, 정적·수동).
+            let ctx = screen_ctx();
+            let mut app = test_app(&ctx, true, PersistentMode::Profiles);
+            let manual = route("10.9.0.0", 16, RouteKind::Static);
+            let text = tn("confirm.comeback_manual", 1, &[]);
+            let (found, warn) =
+                colours_of(&ctx, &mut app, Confirm::DeleteRoutes(vec![manual]), &text);
+            assert!(
+                !found.is_empty() && found.iter().all(|c| *c == warn),
+                "{lang:?} comeback_manual"
+            );
+            // 활성 라우트도 삭제된다 / 활성 라우트는 바뀌지 않는다.
+            let active = t("confirm.profile_delete_active");
+            let (found, warn) = colours_of(
+                &ctx,
+                &mut app,
+                Confirm::ProfileEntry(entry(vec![1])),
+                active,
+            );
+            assert!(
+                !found.is_empty() && found.iter().all(|c| *c == warn),
+                "{lang:?} profile_delete_active"
+            );
+            let inactive = t("confirm.profile_delete_inactive");
+            let (found, warn) = colours_of(
+                &ctx,
+                &mut app,
+                Confirm::ProfileEntry(entry(Vec::new())),
+                inactive,
+            );
+            assert!(
+                !found.is_empty() && found.iter().all(|c| *c != warn),
+                "{lang:?} profile_delete_inactive"
+            );
+            // 영구 라우트도 함께 삭제된다 (Windows).
+            let ctx = screen_ctx();
+            let mut app = test_app(&ctx, false, PersistentMode::Registry);
+            let persistent: Vec<Route> = app
+                .routes
+                .iter()
+                .filter(|r| app.is_persistent(r))
+                .cloned()
+                .collect();
+            assert!(!persistent.is_empty());
+            let text = tn("confirm.also_registry", persistent.len(), &[]);
+            let (found, warn) =
+                colours_of(&ctx, &mut app, Confirm::DeleteRoutes(persistent), &text);
+            assert!(
+                !found.is_empty() && found.iter().all(|c| *c == warn),
+                "{lang:?} also_registry"
+            );
         }
     }
 
