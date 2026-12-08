@@ -16,6 +16,10 @@ pub const AREA: Area = Area {
 const KO: &[(&str, &str)] = &[
     // linux: 막힌 이유 (툴팁, 상태 표시줄)
     (
+        "linux.persistent_needs_nm",
+        "NetworkManager가 없어 영구 라우트를 볼 수 없습니다",
+    ),
+    (
         "linux.no_edit_table",
         "main 이 아닌 테이블({table})의 라우트는 편집할 수 없습니다",
     ),
@@ -273,6 +277,10 @@ const KO: &[(&str, &str)] = &[
 
 const EN: &[(&str, &str)] = &[
     // linux
+    (
+        "linux.persistent_needs_nm",
+        "Persistent routes need NetworkManager, which is not running",
+    ),
     (
         "linux.no_edit_table",
         "Routes in a table other than main ({table}) cannot be edited",
