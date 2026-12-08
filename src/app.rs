@@ -583,7 +583,30 @@ fn profiles_delete(items: &[(Route, Option<PersistentEntry>)]) -> Result<String,
 
 /// Linux 삭제 확인 창: 지운 라우트가 다시 생기는지 (라우트를 만든 곳에 따라). `(문구, 경고인지)`.
 /// NM 프로필 항목은 프로필에서도 지우므로 여기에 넣지 않는다.
+#[cfg(test)]
 fn linux_comeback_notes(routes: &[&Route]) -> Vec<(String, bool)> {
+    comeback_entries(routes)
+        .into_iter()
+        .map(|(_, note, warn)| (note, warn))
+        .collect()
+}
+
+/// 다시 생김 경고 가운데 `ip route` 의 원문 표기(proto kernel)가 든 사전 키 (LOG-4). 문구가 아니라 키로 가른다.
+const RAW_COMEBACK_KEYS: [&str; 1] = ["confirm.comeback_kernel"];
+
+/// 다시 생김 문구를 그리는 `Note` 로 만든다. 원문 표기가 든 키는 `Note::WarningRaw`.
+fn comeback_note(key: &str, text: String, warn: bool) -> Note {
+    if warn && RAW_COMEBACK_KEYS.contains(&key) {
+        Note::WarningRaw(text)
+    } else if warn {
+        Note::Warning(text)
+    } else {
+        Note::Hint(text)
+    }
+}
+
+/// `(사전 키, 문구, 경고인지)`.
+fn comeback_entries(routes: &[&Route]) -> Vec<(&'static str, String, bool)> {
     let count = |f: &dyn Fn(RouteKind) -> bool| routes.iter().filter(|r| f(r.kind)).count();
     let kernel = count(&|k| k == RouteKind::System);
     let leased = count(&|k| matches!(k, RouteKind::Dhcp | RouteKind::RouterAdvert));
@@ -597,7 +620,7 @@ fn linux_comeback_notes(routes: &[&Route]) -> Vec<(String, bool)> {
     ]
     .into_iter()
     .filter(|(n, _, _)| *n > 0)
-    .map(|(n, key, warn)| (tn(key, n, &[]), warn))
+    .map(|(n, key, warn)| (key, tn(key, n, &[]), warn))
     .collect()
 }
 
@@ -1225,9 +1248,8 @@ impl App {
         let mut drawn = ToolbarDrawn::default();
         ui.add_space(4.0);
         let mut left = vec![BarGroup::Refresh, BarGroup::Edit];
-        if self.caps.persistent {
-            left.push(BarGroup::View);
-        }
+        // NetworkManager 가 없어 영구 라우트가 없어도 보기 세그먼트는 숨기지 않고 그 칸만 흐리게 둔다 (U-15).
+        left.push(BarGroup::View);
         let right = [BarGroup::AutoRefresh, BarGroup::Window];
         let seps = |n: usize| -> Vec<bool> { (0..n).map(|i| i > 0).collect() };
         drawn.bar_rows = toolbar(
@@ -1317,9 +1339,18 @@ impl App {
                     "toolbar.view_persistent",
                     &[("count", &self.persistent_count().to_string())],
                 );
+                let persistent_choice = Choice::new(Tab::Persistent, &persistent);
+                let persistent_choice = if self.caps.persistent {
+                    persistent_choice
+                } else {
+                    // 꺼진 칸은 까닭을 툴팁으로 말한다 (BTN-5).
+                    persistent_choice
+                        .enabled(false)
+                        .tooltip(t("linux.persistent_needs_nm"))
+                };
                 let choices = [
                     Choice::new(Tab::Active, t("toolbar.view_active")),
-                    Choice::new(Tab::Persistent, &persistent),
+                    persistent_choice,
                 ];
                 let seg = segmented(ui, "routeworker_view", &mut self.tab, &choices);
                 drawn.items.push(seg.response.rect);
@@ -1403,10 +1434,30 @@ impl App {
         };
         let delete_block = self.delete_block(&selected);
         let job = icon_label(ui, Icon::Trash, ICON_SMALL, &delete_label);
+        // 폭은 "삭제 (N)" 의 가장 넓은 꼴로 늘 잡아, 보기마다 도구 줄의 줄 수가 달라지지 않게 한다 (U-30, U-38).
+        let widest = [
+            t("common.btn_delete").to_owned(),
+            tf("toolbar.btn_delete_count", &[("count", "9999")]),
+        ]
+        .iter()
+        .map(|label| {
+            let job = icon_label(ui, Icon::Trash, ICON_SMALL, label);
+            egui::WidgetText::from(job)
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    TextStyle::Button,
+                )
+                .size()
+                .x
+        })
+        .fold(0.0_f32, f32::max);
+        let delete_width = widest + 2.0 * ui.spacing().button_padding.x;
         let r = ui
             .add_enabled(
                 can_edit && !selected.is_empty() && delete_block.is_none(),
-                egui::Button::new(job),
+                egui::Button::new(job).min_size(egui::vec2(delete_width, 0.0)),
             )
             .on_hover_text(shortcut_tip(t("common.btn_delete"), text::KEY_DELETE))
             .on_disabled_hover_text(match (can_edit, &delete_block) {
@@ -1434,10 +1485,11 @@ impl App {
             }
             FilterGroup::Search => {
                 let hint = icon_label(ui, Icon::Search, ICON_SMALL, t("filter.search_hint"));
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text(hint)
-                        .desired_width(SEARCH_W),
+                // 크레이트 `toolbar` 는 묶음을 지난 프레임의 크기로 그려서 첫 프레임은 폭 0 이고, `TextEdit` 은
+                // 남은 폭에 맞춰 줄어 0 에 머문다. 칸 크기를 직접 정해 그 틀에서 빠져나온다.
+                let r = ui.add_sized(
+                    [SEARCH_W, ui.spacing().interact_size.y],
+                    egui::TextEdit::singleline(&mut self.search).hint_text(hint),
                 );
                 drawn.items.push(r.rect);
             }
@@ -2577,12 +2629,8 @@ impl App {
                         // Linux: 다시 생기는지는 라우트를 만든 곳(proto)에 따라 다르다.
                         let pending: Vec<&Route> =
                             routes.iter().filter(|r| !self.is_persistent(r)).collect();
-                        for (note, warn) in linux_comeback_notes(&pending) {
-                            notes.push(if warn {
-                                Note::Warning(note)
-                            } else {
-                                Note::Hint(note)
-                            });
+                        for (key, note, warn) in comeback_entries(&pending) {
+                            notes.push(comeback_note(key, note, warn));
                         }
                     }
                 }
@@ -2956,6 +3004,8 @@ enum Note {
     Hint(String),
     /// 경고 아이콘과 경고 글자색.
     Warning(String),
+    /// 경고인데 `ip route` 의 원문 표기(proto kernel 등)가 들어 있어 툴팁으로 그렇다고 적는다 (LOG-4).
+    WarningRaw(String),
     /// 실패 (아이콘과 색은 종류에 따라).
     Error(Error),
 }
@@ -2971,6 +3021,9 @@ impl Note {
             }
             Note::Warning(text) => {
                 warning_label(ui, text);
+            }
+            Note::WarningRaw(text) => {
+                warning_label(ui, text).on_hover_text(t("table.ip_route_note"));
             }
             Note::Error(e) => error_label(ui, e),
         }
@@ -3981,6 +4034,122 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 검색 칸은 어느 폭·언어에서도 정한 폭으로 그려진다 (크레이트 toolbar 의 첫 프레임 폭 0 에 줄지 않는다).
+    #[test]
+    fn the_search_field_keeps_its_width() {
+        for lang in [Lang::Ko, Lang::En] {
+            let _lang = i18n::test_lang(lang);
+            for width in [760.0, 1080.0] {
+                let ctx = screen_ctx();
+                let mut app = test_app(&ctx, true, PersistentMode::Profiles);
+                let mut drawn = ToolbarDrawn::default();
+                for _ in 0..4 {
+                    pass_at(&ctx, egui::vec2(width, 420.0), |ui| {
+                        egui::Panel::top("toolbar").show(ui, |ui| {
+                            drawn = app.toolbar(ui);
+                        });
+                    });
+                }
+                assert!(
+                    drawn.items.iter().any(|r| r.width() >= SEARCH_W - 0.5),
+                    "{lang:?} {width}: no item as wide as the search field"
+                );
+                assert!(
+                    drawn.items.iter().all(|r| r.width() > 30.0),
+                    "{lang:?} {width}: an item is squeezed {:?}",
+                    drawn.items
+                );
+            }
+        }
+    }
+
+    /// 원문 표기(proto kernel) 경고는 문구가 아니라 사전 키로 가른다: 번역이 바뀌어도 같다.
+    #[test]
+    fn raw_comeback_warning_is_chosen_by_key() {
+        let text = String::from("anything");
+        assert!(matches!(
+            comeback_note("confirm.comeback_kernel", text.clone(), true),
+            Note::WarningRaw(_)
+        ));
+        assert!(matches!(
+            comeback_note("confirm.comeback_leased", "proto kernel".into(), true),
+            Note::Warning(_)
+        ));
+        assert!(matches!(
+            comeback_note("confirm.comeback_manual", text, false),
+            Note::Hint(_)
+        ));
+        let routes = [route("10.0.0.0", 24, RouteKind::System)];
+        let refs: Vec<&Route> = routes.iter().collect();
+        assert_eq!(comeback_entries(&refs)[0].0, "confirm.comeback_kernel");
+    }
+
+    /// "삭제 (N)" 은 선택이 여럿인 활성 보기에서만 넓어지지만 자리는 늘 가장 넓은 꼴로 잡혀, 줄이 꺾이는 경계
+    /// 폭에서도 두 보기의 도구 줄 줄 수가 같다 (U-30, U-38).
+    #[test]
+    fn the_delete_button_keeps_its_room_at_every_width() {
+        for linux in [false, true] {
+            for lang in [Lang::Ko, Lang::En] {
+                let _lang = i18n::test_lang(lang);
+                let mode = if linux {
+                    PersistentMode::Profiles
+                } else {
+                    PersistentMode::Registry
+                };
+                let mut width = 760.0;
+                while width <= 1200.0 {
+                    let size = egui::vec2(width, 420.0);
+                    let mut rows = Vec::new();
+                    for tab in [Tab::Active, Tab::Persistent] {
+                        let ctx = screen_ctx();
+                        let mut app = test_app(&ctx, linux, mode);
+                        app.tab = tab;
+                        if tab == Tab::Active {
+                            let keys: Vec<RouteKey> = app.routes.iter().map(Route::key).collect();
+                            app.selected.select_all(&keys);
+                        }
+                        let mut drawn = ToolbarDrawn::default();
+                        for _ in 0..4 {
+                            pass_at(&ctx, size, |ui| {
+                                egui::Panel::top("toolbar").show(ui, |ui| {
+                                    drawn = app.toolbar(ui);
+                                });
+                            });
+                        }
+                        rows.push((drawn.bar_rows, drawn.filter_rows));
+                    }
+                    assert_eq!(
+                        rows[0], rows[1],
+                        "linux {linux} {lang:?} width {width}: rows differ between views"
+                    );
+                    width += 10.0;
+                }
+            }
+        }
+    }
+
+    /// NetworkManager 가 없으면(영구 라우트 없음) 보기 세그먼트는 숨지 않고 두 칸 그대로 그려진다 (U-15).
+    #[test]
+    fn the_view_segment_stays_when_persistent_routes_are_unavailable() {
+        let _lang = i18n::test_lang(Lang::En);
+        let mut drawn = Vec::new();
+        for persistent in [true, false] {
+            let ctx = screen_ctx();
+            let mut app = test_app(&ctx, true, PersistentMode::Profiles);
+            app.caps.persistent = persistent;
+            let mut out = ToolbarDrawn::default();
+            for _ in 0..4 {
+                pass_at(&ctx, egui::vec2(1080.0, 420.0), |ui| {
+                    egui::Panel::top("toolbar").show(ui, |ui| {
+                        out = app.toolbar(ui);
+                    });
+                });
+            }
+            drawn.push(out.items.len());
+        }
+        assert_eq!(drawn[0], drawn[1], "the view segment is drawn either way");
     }
 
     /// 높이 420 의 앱 창(최소 크기)에서 대화 창은 앱 창 안에 들고 가장자리와 12 떨어진다. 넘치는 내용은 본문이
