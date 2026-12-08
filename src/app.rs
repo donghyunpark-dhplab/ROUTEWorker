@@ -9,24 +9,23 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
+use crate::i18n::{self, Lang, t, tf, tn};
 use crate::icons::{self, Icon};
 use crate::model::{self, Interface, PersistentRoute, Route, RouteKey, RouteKind, RouteSpec};
 use crate::platform::{
-    self, CommandStyle, EditMode, PersistentEntry, PersistentGroup, PersistentMode,
+    self, CommandStyle, EditMode, Error, PersistentEntry, PersistentGroup, PersistentMode,
     PersistentState, PlatformCaps, RouteNotes,
 };
 use crate::selection::Selection;
+use crate::settings::{self, LangSetting, Settings};
+use crate::text;
 
-pub const APP_TITLE: &str = "RouteWorker";
+pub const APP_TITLE: &str = text::APP_NAME;
 /// 창 아이콘과 "정보" 대화 상자에 쓰는 앱 아이콘 (256px).
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/routeworker-icon-256.png");
 /// "정보" 대화 상자의 회사 로고 (밝은 배경용 가로형). 색·비율을 바꾸지 말 것 (브랜드 규칙).
 const COMPANY_LOGO_PNG: &[u8] = include_bytes!("../assets/dhplab-logo-horizontal-640.png");
-const PUBLISHER: &str = "DHPLab Consulting";
-const COPYRIGHT: &str = "Copyright (c) 2026 DHPLab Consulting";
 const WEBSITE_URL: &str = "https://dhplab.com";
-/// UI가 한국어이므로 한국어 제품 페이지로 연결한다 (영어: https://dhplab.com/routeworker/).
-const PRODUCT_URL: &str = "https://dhplab.com/ko/routeworker/";
 const REPO_URL: &str = "https://github.com/donghyunpark-dhplab/ROUTEWorker";
 /// 배포물에 함께 넣는 서드파티 라이선스 고지. 저장소 루트의 일반 텍스트 파일로,
 /// `tools/gen-third-party-notices.mjs` 가 만든다 (SockWorker 와 같은 이름·방식).
@@ -77,7 +76,7 @@ struct RouteForm {
     if_index: Option<u32>,
     metric: u32,
     persistent: bool,
-    error: Option<String>,
+    error: Option<Error>,
 }
 
 impl RouteForm {
@@ -121,15 +120,13 @@ impl RouteForm {
         let if_index = match (self.if_index, gateway) {
             (Some(index), _) => index,
             (None, Some(gw)) => model::pick_interface(gw, interfaces).ok_or_else(|| {
-                format!(
-                    "게이트웨이 {gw}와 같은 서브넷에 있는 인터페이스를 찾지 못했습니다. \
-                     인터페이스를 직접 선택하세요."
+                tf(
+                    "form.err_no_interface_for_gateway",
+                    &[("gateway", &gw.to_string())],
                 )
             })?,
             (None, None) => {
-                return Err(
-                    "게이트웨이가 없는(on-link) 라우트는 인터페이스를 선택해야 합니다.".to_owned(),
-                );
+                return Err(t("form.err_on_link_needs_interface").to_owned());
             }
         };
         // 레지스트리 저장소(Windows)는 IPv4 + 게이트웨이만 담는다. NM 프로필(Linux)은 IPv6·on-link 도 담는다.
@@ -137,7 +134,7 @@ impl RouteForm {
             && self.persistent
             && !(dest.is_ipv4() && gateway.is_some())
         {
-            return Err("영구 라우트는 게이트웨이가 있는 IPv4 라우트만 지원합니다.".to_owned());
+            return Err(t("form.err_persistent_ipv4_gateway").to_owned());
         }
         Ok(RouteSpec {
             dest,
@@ -157,12 +154,13 @@ enum Confirm {
 }
 
 /// 작업 스레드(또는 Windows 에서는 화면 스레드)에서 할 변경. 성공하면 상태 표시줄 문구를 돌려준다.
-type Job = Box<dyn FnOnce() -> Result<String, String> + Send + 'static>;
+/// 문구는 작업을 돌릴 때의 화면 언어다.
+type Job = Box<dyn FnOnce() -> Result<String, Error> + Send + 'static>;
 
 /// 작업 스레드에서 도는 변경 (Linux, `caps.background_writes`).
 struct Busy {
     started: Instant,
-    rx: mpsc::Receiver<Result<String, String>>,
+    rx: mpsc::Receiver<Result<String, Error>>,
     /// 추가/편집 폼에서 시작했는지 (폼이 아직 열려 있으면 오류를 폼에 보인다).
     form: bool,
 }
@@ -197,7 +195,7 @@ pub struct App {
     pstate_loaded: bool,
     pstate_error: Option<String>,
     /// 작업 스레드에서 읽는 중인 NM 상태.
-    pstate_rx: Option<mpsc::Receiver<Result<PersistentState, String>>>,
+    pstate_rx: Option<mpsc::Receiver<Result<PersistentState, Error>>>,
     pstate_requested: Option<Instant>,
     /// 읽는 도중에 다시 읽기를 요청받았다 (변경 직후 등).
     pstate_again: bool,
@@ -226,8 +224,11 @@ pub struct App {
     about_open: bool,
     /// "정보" 대화 상자를 처음 열 때 만든다: (앱 아이콘, 회사 로고).
     about_textures: Option<(egui::TextureHandle, egui::TextureHandle)>,
-    /// (성공 여부, 메시지)
-    status: Option<(bool, String)>,
+    /// 설정 창 (화면 언어).
+    settings_open: bool,
+    settings: Settings,
+    /// 상태 표시줄: 성공 문구, 또는 실패(종류로 색을 고른다).
+    status: Option<Result<String, Error>>,
 }
 
 /// IPv6 링크 로컬 연결 라우트 `fe80::/64` (Linux 기본 숨김).
@@ -244,50 +245,105 @@ fn registry_entry<'a>(list: &'a [PersistentRoute], r: &Route) -> Option<&'a Pers
     list.iter().find(|p| p.matches(dest, mask, gw))
 }
 
-/// 여러 라우트 삭제 결과를 한 문구로 ("N개 삭제, M개 실패").
-/// 인증 취소(Linux)로 못 지운 것은 실패가 아니라 "바꾸지 않았다"고 따로 알린다 (실패 문구는 `failures` 에서 뺀다).
-fn delete_summary(
-    deleted: usize,
-    failures: Vec<String>,
-    last_ok: String,
-) -> Result<String, String> {
-    let (canceled, mut failures): (Vec<String>, Vec<String>) = failures
-        .into_iter()
-        .partition(|f| platform::is_auth_canceled(f));
+/// 여러 라우트 삭제 결과를 한 문구로 ("N개 삭제, M개 실패 · 첫 실패").
+/// 인증 취소(Linux)로 못 지운 것은 실패가 아니라 "바꾸지 않았다"고 따로 알린다 (종류로 가려 `failures` 에서 뺀다).
+fn delete_summary(deleted: usize, failures: Vec<Error>, last_ok: String) -> Result<String, Error> {
+    let (canceled, mut failures): (Vec<Error>, Vec<Error>) =
+        failures.into_iter().partition(Error::is_auth_canceled);
+    let count = |n: usize| n.to_string();
     match (deleted, failures.len(), canceled.len()) {
         (1, 0, 0) => Ok(last_ok),
-        (n, 0, 0) => Ok(format!("라우트 {n}개 삭제됨")),
+        (n, 0, 0) => Ok(tn("result.routes_deleted", n, &[])),
         (0, 1, 0) => Err(failures.remove(0)),
         // 전부 취소: 취소 문구 그대로 (한 개든 여러 개든 같은 뜻).
         (0, 0, _) => Err(canceled[0].clone()),
-        (n, 0, c) => Err(format!(
-            "라우트 {n}개는 삭제했습니다. 인증을 취소해 나머지 {c}개는 바꾸지 않았습니다."
-        )),
-        (n, f, 0) => Err(format!("{n}개 삭제, {f}개 실패 — {}", failures[0])),
-        (n, f, c) => Err(format!(
-            "{n}개 삭제, {f}개 실패 — {} (인증 취소로 {c}개는 바꾸지 않음)",
-            failures[0]
-        )),
+        (n, 0, c) => Err(Error::canceled(tf(
+            "error.delete_partial_canceled",
+            &[("deleted", &count(n)), ("canceled", &count(c))],
+        ))),
+        (n, f, 0) => Err(Error::failed(tf(
+            "error.delete_partial",
+            &[
+                ("deleted", &count(n)),
+                ("failed", &count(f)),
+                ("first_error", failures[0].message()),
+            ],
+        ))),
+        (n, f, c) => Err(Error::failed(tf(
+            "error.delete_partial_failed_canceled",
+            &[
+                ("deleted", &count(n)),
+                ("failed", &count(f)),
+                ("first_error", failures[0].message()),
+                ("canceled", &count(c)),
+            ],
+        ))),
     }
 }
 
-/// 삭제 실패 한 줄: "{대상}: {이유}". 인증 취소는 대상 접두어 없이 취소 문구 그대로 둔다
-/// (모아서 [`delete_summary`] 가 한 문구로 만든다).
-fn failure_line(route: &Route, error: String) -> String {
-    if platform::is_auth_canceled(&error) {
+/// 삭제 실패 한 줄: "{목적지} · {이유}" (상태 표시줄 항목, STS-1). 인증 취소는 목적지 접두어 없이 취소 문구
+/// 그대로 둔다 (모아서 [`delete_summary`] 가 한 문구로 만든다).
+fn failure_line(route: &Route, error: Error) -> Error {
+    if error.is_auth_canceled() {
         error
     } else {
-        format!("{}: {error}", route.dest_text())
+        error.map(|m| format!("{}{}{m}", route.dest_text(), text::SEP))
     }
 }
 
-/// 일부를 이미 적용한 뒤의 실패 문구: `"{done} {error}"`. 실패가 인증 취소면 오류 대신
-/// `"{done_cancel}"` (적용한 것과 바꾸지 않은 것을 함께 알리는 문장)을 쓴다.
-fn after_partial(done: &str, error: &str, done_cancel: &str) -> String {
-    if platform::is_auth_canceled(error) {
-        done_cancel.to_owned()
+/// 일부를 이미 적용한 뒤의 실패: "{한 일} · {오류}" (`key` 의 틀, 자리표시 `{error}`). 실패가 인증 취소면 오류
+/// 대신 `canceled_key` 의 문구(적용한 것과 바꾸지 않은 것을 함께 알리는 문장)를 인증 취소 종류로 돌려준다.
+fn after_partial(key: &str, error: Error, canceled_key: &str) -> Error {
+    if error.is_auth_canceled() {
+        Error::canceled(t(canceled_key))
     } else {
-        format!("{done} {error}")
+        error.map(|m| tf(key, &[("error", m)]))
+    }
+}
+
+/// 이미 한 일을 앞에 붙인 실패: "{한 일} · {오류}" (`key` 의 틀, 자리표시 `{error}`). 종류는 그대로.
+fn after(key: &str, error: Error) -> Error {
+    error.map(|m| tf(key, &[("error", m)]))
+}
+
+/// "{작업} 실패 · {이유}" (`op` 는 작업 이름의 사전 키).
+fn op_failed(op: &str, reason: &str) -> Error {
+    Error::failed(tf("error.op_failed", &[("op", t(op)), ("reason", reason)]))
+}
+
+/// 단축키 툴팁: "{동작} ({키})" (사전 `common.shortcut_tip`).
+fn shortcut_tip(action: &str, key: &str) -> String {
+    tf("common.shortcut_tip", &[("action", action), ("key", key)])
+}
+
+/// 설정의 화면 언어 (`System` 은 OS 언어를 따른다).
+fn lang_of(setting: LangSetting) -> Lang {
+    match setting {
+        LangSetting::System => i18n::os_lang(),
+        LangSetting::Ko => Lang::Ko,
+        LangSetting::En => Lang::En,
+    }
+}
+
+/// 언어 고르기에 보일 이름. 한국어·English 는 어느 화면에서나 그 언어 자신의 글자다.
+fn lang_setting_name(setting: LangSetting) -> &'static str {
+    match setting {
+        LangSetting::System => t("settings.lang_system"),
+        LangSetting::Ko => text::LANG_NAME_KO,
+        LangSetting::En => text::LANG_NAME_EN,
+    }
+}
+
+/// 실패 문구: 인증 취소는 안내(경고색), 그 밖에는 오류(빨강). 종류로 가린다(문구의 글자로 가리지 않는다).
+/// 원문(도우미의 영어 문구 등)이 있으면 툴팁에만 보인다.
+fn error_label(ui: &mut egui::Ui, e: &Error) {
+    let response = if e.is_auth_canceled() {
+        icons::label(ui, Icon::TriangleAlert, COLOR_WARN, e.message())
+    } else {
+        icons::label(ui, Icon::CircleX, COLOR_ERR, e.message())
+    };
+    if let Some(detail) = e.detail() {
+        response.on_hover_text(detail);
     }
 }
 
@@ -297,20 +353,21 @@ fn registry_apply(
     old_entry: Option<PersistentRoute>,
     spec: &RouteSpec,
     persistent: bool,
-) -> Result<String, String> {
+) -> Result<String, Error> {
+    let target = format!("{}/{}", spec.dest, spec.prefix_len);
     let message = match &editing {
         None => {
             platform::add_route(spec)?;
-            format!("라우트 {}/{} 추가됨", spec.dest, spec.prefix_len)
+            tf("result.route_added", &[("target", &target)])
         }
         Some(old) => {
             // Windows: 키가 같으면 메트릭만, 다르면 "추가 → 기존 삭제" (v0.2.1 그대로).
             platform::edit_route(old, spec)?;
             if let Some(entry) = old_entry {
                 platform::persistent_delete(&entry)
-                    .map_err(|e| format!("활성 라우트는 변경했지만 {e}"))?;
+                    .map_err(|e| after("error.active_changed_but", e))?;
             }
-            format!("라우트 {}/{} 변경됨", spec.dest, spec.prefix_len)
+            tf("result.route_changed", &[("target", &target)])
         }
     };
 
@@ -320,8 +377,8 @@ fn registry_apply(
             (IpAddr::V4(_), Some(IpAddr::V4(_)))
         )
     {
-        platform::persistent_add(spec).map_err(|e| format!("활성 라우트는 적용했지만 {e}"))?;
-        return Ok(format!("{message} (영구 저장)"));
+        platform::persistent_add(spec).map_err(|e| after("error.active_applied_but", e))?;
+        return Ok(tf("result.persistent_suffix", &[("message", &message)]));
     }
     Ok(message)
 }
@@ -332,7 +389,7 @@ fn registry_apply(
 fn registry_delete(
     routes: &[Route],
     mut persistent: Vec<PersistentRoute>,
-) -> Result<String, String> {
+) -> Result<String, Error> {
     let mut deleted = 0usize;
     let mut failures = Vec::new();
     let mut last_ok = String::new();
@@ -341,18 +398,18 @@ fn registry_delete(
         let result = platform::delete_route(r).and_then(|()| {
             if let Some(entry) = &entry {
                 platform::persistent_delete(entry)
-                    .map_err(|e| format!("활성 라우트는 삭제했지만 {e}"))?;
+                    .map_err(|e| after("error.active_deleted_but", e))?;
                 // 같은 영구 항목을 공유하는 다른 라우트가 다시 지우려 하지 않게 한다.
                 persistent.retain(|p| p.value_name != entry.value_name);
             }
-            Ok(format!("라우트 {} 삭제됨", r.dest_text()))
+            Ok(tf("result.route_deleted", &[("target", &r.dest_text())]))
         });
         match result {
             Ok(msg) => {
                 deleted += 1;
                 last_ok = msg;
             }
-            Err(e) => failures.push(format!("{}: {e}", r.dest_text())),
+            Err(e) => failures.push(failure_line(r, e)),
         }
     }
     delete_summary(deleted, failures, last_ok)
@@ -373,16 +430,24 @@ fn profiles_apply(
     old_entry: Option<PersistentEntry>,
     spec: &RouteSpec,
     persistent: bool,
-) -> Result<String, String> {
+) -> Result<String, Error> {
     let target = format!("{}/{}", spec.dest, spec.prefix_len);
-    let suffix = if persistent { " (영구 저장)" } else { "" };
+    // 영구면 "(영구 라우트로 저장)" 을 붙인다.
+    let done = |key: &str| {
+        let message = tf(key, &[("target", &target)]);
+        if persistent {
+            tf("result.persistent_suffix", &[("message", &message)])
+        } else {
+            message
+        }
+    };
     let Some(old) = editing else {
         if persistent {
             platform::persistent_add(spec)?;
         } else {
             platform::add_route(spec)?;
         }
-        return Ok(format!("라우트 {target} 추가됨{suffix}"));
+        return Ok(done("result.route_added"));
     };
     match (old_entry, persistent) {
         (Some(entry), true) => platform::persistent_replace(&entry, spec)?,
@@ -391,9 +456,9 @@ fn profiles_apply(
             platform::persistent_remove(std::slice::from_ref(&entry))?;
             platform::add_route(spec).map_err(|e| {
                 after_partial(
-                    "영구 항목은 지웠지만",
-                    &e,
-                    "영구 항목은 지웠지만, 인증을 취소해 지금 쓸 라우트는 추가하지 않았습니다.",
+                    "error.persistent_removed_but",
+                    e,
+                    "error.persistent_removed_canceled",
                 )
             })?;
         }
@@ -402,23 +467,22 @@ fn profiles_apply(
             // 같은 장치의 옛 라우트는 Reapply 가 이미 지웠을 수 있다. 남아 있으면 정확히 지운다.
             if old.key() != spec.key() && still_present(&old) {
                 platform::delete_route(&old).map_err(|e| {
-                    if platform::is_auth_canceled(&e) {
-                        "영구 라우트는 저장했지만, 인증을 취소해 기존 라우트는 지우지 않았습니다."
-                            .to_owned()
-                    } else {
-                        format!("영구 라우트는 저장했지만 기존 라우트를 지우지 못했습니다: {e}")
-                    }
+                    after_partial(
+                        "error.persistent_saved_delete_failed",
+                        e,
+                        "error.persistent_saved_canceled",
+                    )
                 })?;
             }
         }
         (None, false) => platform::edit_route(&old, spec)?,
     }
-    Ok(format!("라우트 {target} 변경됨{suffix}"))
+    Ok(done("result.route_changed"))
 }
 
 /// 프로필 방식(Linux NM)의 삭제. 프로필에 없는 라우트는 도우미 한 번(인증 한 번)으로 먼저 지우고,
 /// 프로필 항목은 프로필마다 한 번 저장 + Reapply 한다 (Reapply 가 활성 라우트도 지운다).
-fn profiles_delete(items: &[(Route, Option<PersistentEntry>)]) -> Result<String, String> {
+fn profiles_delete(items: &[(Route, Option<PersistentEntry>)]) -> Result<String, Error> {
     let mut deleted = 0usize;
     let mut failures = Vec::new();
     let mut last_ok = String::new();
@@ -427,7 +491,7 @@ fn profiles_delete(items: &[(Route, Option<PersistentEntry>)]) -> Result<String,
             match platform::delete_route(r) {
                 Ok(()) => {
                     deleted += 1;
-                    last_ok = format!("라우트 {} 삭제됨", r.dest_text());
+                    last_ok = tf("result.route_deleted", &[("target", &r.dest_text())]);
                 }
                 Err(e) => failures.push(failure_line(r, e)),
             }
@@ -451,7 +515,10 @@ fn profiles_delete(items: &[(Route, Option<PersistentEntry>)]) -> Result<String,
         match platform::persistent_remove(&entries) {
             Ok(()) => {
                 deleted += routes.len();
-                last_ok = format!("라우트 {} 삭제됨", routes[0].dest_text());
+                last_ok = tf(
+                    "result.route_deleted",
+                    &[("target", &routes[0].dest_text())],
+                );
             }
             Err(e) => failures.extend(routes.iter().map(|r| failure_line(r, e.clone()))),
         }
@@ -467,39 +534,16 @@ fn linux_comeback_notes(routes: &[&Route]) -> Vec<(String, bool)> {
     let leased = count(&|k| matches!(k, RouteKind::Dhcp | RouteKind::RouterAdvert));
     let manual = count(&|k| matches!(k, RouteKind::Static | RouteKind::Manual));
     let other = routes.len() - kernel - leased - manual;
-    let mut notes = Vec::new();
-    if kernel > 0 {
-        notes.push((
-            format!(
-                "주소에서 생긴 라우트(proto kernel) {kernel}개는 그 주소나 인터페이스를 다시 설정하면 다시 생깁니다."
-            ),
-            true,
-        ));
-    }
-    if leased > 0 {
-        notes.push((
-            format!(
-                "DHCP·RA 라우트 {leased}개는 임대 갱신이나 라우터 광고 때 다시 생길 수 있습니다."
-            ),
-            true,
-        ));
-    }
-    if other > 0 {
-        notes.push((
-            format!("그 밖의 라우트 {other}개는 그것을 만든 프로그램이 다시 만들 수 있습니다."),
-            true,
-        ));
-    }
-    if manual > 0 {
-        notes.push((
-            format!(
-                "정적·수동 라우트 {manual}개는 NetworkManager 프로필에 없으므로 다시 생기지 않습니다 \
-                 (프로필의 라우트는 영구 라우트 탭에서 봅니다)."
-            ),
-            false,
-        ));
-    }
-    notes
+    [
+        (kernel, "confirm.comeback_kernel", true),
+        (leased, "confirm.comeback_leased", true),
+        (other, "confirm.comeback_other", true),
+        (manual, "confirm.comeback_manual", false),
+    ]
+    .into_iter()
+    .filter(|(n, _, _)| *n > 0)
+    .map(|(n, key, warn)| (tn(key, n, &[]), warn))
+    .collect()
 }
 
 /// `exe_dir` 에 있는 프로그램의 고지 파일 후보 (SockWorker 와 같은 방식): 실행 파일 옆(Windows zip),
@@ -526,7 +570,7 @@ fn notices_path() -> Option<&'static Path> {
 
 /// 고지 파일을 찾지 못했을 때 정보 창에 보이는 글.
 fn notices_missing_text() -> String {
-    format!("{NOTICES_FILE} 파일이 실행 파일 옆에 없습니다.")
+    tf("about.notices_missing", &[("file", NOTICES_FILE)])
 }
 
 /// 파일을 OS 기본 프로그램으로 연다: Windows explorer.exe, Linux xdg-open.
@@ -548,7 +592,7 @@ fn open_file(path: &Path) -> std::io::Result<()> {
 
 /// 내장 PNG를 egui 텍스처로 올린다.
 fn load_png_texture(ctx: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHandle {
-    let icon = eframe::icon_data::from_png_bytes(png).expect("내장 PNG가 올바르지 않음");
+    let icon = eframe::icon_data::from_png_bytes(png).expect("the embedded PNG is valid");
     let image = egui::ColorImage::from_rgba_unmultiplied(
         [icon.width as usize, icon.height as usize],
         &icon.rgba,
@@ -559,6 +603,9 @@ fn load_png_texture(ctx: &egui::Context, name: &str, png: &[u8]) -> egui::Textur
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         icons::install(&cc.egui_ctx);
+        // 화면 언어는 처음 문구를 만들기 전에 정한다 (설정, 없으면 OS 언어).
+        let settings = settings::load();
+        i18n::set_lang(lang_of(settings.lang));
         let mut app = Self {
             caps: platform::caps(),
             elevated: platform::is_elevated(),
@@ -590,10 +637,23 @@ impl App {
             confirm: None,
             about_open: false,
             about_textures: None,
+            settings_open: false,
+            settings,
             status: None,
         };
         app.refresh();
         app
+    }
+
+    /// 설정 창에서 화면 언어를 바꿨다: 바로 바꾸고, 다음 실행을 위해 저장한다. 목록에서 만든 문구(행 메모,
+    /// 영구 탭 묶음, 인터페이스 이름)도 새 언어로 다시 만든다. 상태 표시줄의 지난 문구는 그대로 둔다.
+    fn language_changed(&mut self) {
+        i18n::set_lang(lang_of(self.settings.lang));
+        self.refresh_keep_status_with(false);
+        self.groups = platform::persistent_groups(&self.pstate);
+        if let Err(e) = settings::save(&self.settings) {
+            self.status = Some(Err(op_failed("op.save_settings", &e.to_string())));
+        }
     }
 
     /// 라우트/인터페이스/영구 라우트를 모두 다시 읽는다. 실패하면 상태 표시줄에 알린다.
@@ -627,7 +687,9 @@ impl App {
             PersistentMode::Profiles => self.request_pstate(nm_now),
         }
         if !errors.is_empty() {
-            self.status = Some((false, errors.join(" / ")));
+            // 여러 실패는 상태 표시줄 항목으로 잇는다 (STS-1).
+            let joined: Vec<&str> = errors.iter().map(Error::message).collect();
+            self.status = Some(Err(Error::failed(joined.join(text::SEP))));
         }
     }
 
@@ -660,7 +722,9 @@ impl App {
                 self.pstate_rx = Some(rx);
                 self.pstate_requested = Some(Instant::now());
             }
-            Err(e) => self.pstate_error = Some(format!("NetworkManager 조회 실패: {e}")),
+            Err(e) => {
+                self.pstate_error = Some(op_failed("op.nm_read", &e.to_string()).to_string());
+            }
         }
     }
 
@@ -670,9 +734,10 @@ impl App {
             let received = match rx.try_recv() {
                 Ok(result) => Some(result),
                 Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => Some(Err(
-                    "NetworkManager 조회 실패: 조회 스레드가 비정상 종료했습니다.".to_owned(),
-                )),
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(op_failed(
+                    "op.nm_read",
+                    t("persistent.nm_read_thread_died"),
+                ))),
             };
             if let Some(result) = received {
                 self.pstate_rx = None;
@@ -684,7 +749,7 @@ impl App {
                         self.pstate_error = None;
                     }
                     // 지난 상태는 그대로 두고 영구 탭에 오류를 보인다.
-                    Err(e) => self.pstate_error = Some(e),
+                    Err(e) => self.pstate_error = Some(e.to_string()),
                 }
                 if std::mem::take(&mut self.pstate_again) {
                     self.request_pstate(true);
@@ -695,9 +760,9 @@ impl App {
             let received = match busy.rx.try_recv() {
                 Ok(result) => Some(result),
                 Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => Some(Err(
-                    "작업 스레드가 비정상 종료했습니다. 새로 고친 뒤 상태를 확인하세요.".to_owned(),
-                )),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err(Error::failed(t("error.job_thread_died"))))
+                }
             };
             if let Some(result) = received {
                 let form = busy.form;
@@ -731,12 +796,12 @@ impl App {
                     form,
                 });
             }
-            Err(e) => self.job_done(form, Err(format!("작업 스레드를 만들지 못했습니다: {e}"))),
+            Err(e) => self.job_done(form, Err(op_failed("op.start_job", &e.to_string()))),
         }
     }
 
     /// 변경 결과. 폼에서 시작했고 폼이 아직 열려 있으면 오류는 폼에 보이고 폼을 남긴다.
-    fn job_done(&mut self, form: bool, result: Result<String, String>) {
+    fn job_done(&mut self, form: bool, result: Result<String, Error>) {
         match result {
             Err(e) if form && self.form.is_some() => {
                 if let Some(f) = &mut self.form {
@@ -758,11 +823,11 @@ impl App {
     fn busy_text(&self) -> Option<String> {
         let elapsed = self.busy.as_ref()?.started.elapsed();
         Some(if elapsed < AUTH_WAIT_AFTER {
-            "적용 중…".to_owned()
+            t("status.applying").to_owned()
         } else {
-            format!(
-                "인증 대기 중… ({}초) — 인증 창이 떠 있으면 암호를 입력하세요",
-                elapsed.as_secs()
+            tf(
+                "status.auth_waiting",
+                &[("seconds", &elapsed.as_secs().to_string())],
             )
         })
     }
@@ -793,13 +858,21 @@ impl App {
         platform::route_notes(r, &self.routes).no_edit
     }
 
-    /// 이 라우트들 가운데 지울 수 없는 것이 있으면 그 이유 (Windows: 언제나 `None`).
-    fn delete_block(&self, routes: &[Route]) -> Option<String> {
+    /// 이 라우트들 가운데 지울 수 없는 것이 있으면 `(목적지, 이유)` (Windows: 언제나 `None`).
+    fn delete_block(&self, routes: &[Route]) -> Option<(String, String)> {
         routes.iter().find_map(|r| {
             platform::route_notes(r, &self.routes)
                 .no_delete
-                .map(|e| format!("{}: {e}", r.dest_text()))
+                .map(|e| (r.dest_text(), e))
         })
+    }
+
+    /// 지울 수 없는 이유의 툴팁: "{목적지}: {이유}" (사전 `common.target_error`).
+    fn delete_block_tip((target, reason): &(String, String)) -> String {
+        tf(
+            "common.target_error",
+            &[("target", target), ("error", reason)],
+        )
     }
 
     fn interface_name(&self, index: u32) -> String {
@@ -847,41 +920,34 @@ impl App {
     /// 편집할 수 없을 때 버튼에 보이는 이유.
     fn no_edit_hint(&self) -> &'static str {
         if self.busy.is_some() {
-            return "다른 변경을 적용하는 중입니다";
+            return t("toolbar.no_edit_busy");
         }
-        match self.caps.edit_mode {
-            EditMode::RelaunchElevated => "관리자 권한이 필요합니다",
-            EditMode::Helper | EditMode::ReadOnly => "보기 전용 모드입니다",
-            EditMode::AppImage => "AppImage 판은 보기 전용입니다",
-        }
+        t(match self.caps.edit_mode {
+            EditMode::RelaunchElevated => "toolbar.no_edit_needs_admin",
+            EditMode::Helper | EditMode::ReadOnly => "toolbar.no_edit_read_only",
+            EditMode::AppImage => "toolbar.no_edit_appimage",
+        })
     }
 
     /// 편집할 수 없을 때 도구 모음 아래에 보이는 안내.
     fn read_only_banner(&self) -> &'static str {
-        match self.caps.edit_mode {
-            EditMode::RelaunchElevated => {
-                "읽기 전용 모드 — 라우트를 추가/편집/삭제하려면 관리자 권한이 필요합니다."
-            }
-            EditMode::Helper => "보기 전용 모드 — 편집 도우미를 실행할 수 없습니다.",
-            EditMode::ReadOnly => {
-                "보기 전용 모드 — 편집 도우미가 설치되어 있지 않아 라우트를 추가/편집/삭제할 수 없습니다 \
-                 (.deb 패키지로 설치하면 편집할 수 있습니다)."
-            }
-            EditMode::AppImage => {
-                "보기 전용(AppImage) — AppImage 판은 라우트를 바꾸지 않습니다. 편집하려면 .deb 패키지를 설치하세요."
-            }
-        }
+        t(match self.caps.edit_mode {
+            EditMode::RelaunchElevated => "banner.read_only_windows",
+            EditMode::Helper => "banner.read_only_helper_failed",
+            EditMode::ReadOnly => "banner.read_only_no_helper",
+            EditMode::AppImage => "banner.read_only_appimage",
+        })
     }
 
     /// 상태 표시줄 오른쪽 끝의 권한 표시.
     fn edit_mode_text(&self) -> &'static str {
-        match (self.caps.edit_mode, self.elevated) {
-            (EditMode::RelaunchElevated, true) => "관리자",
-            (EditMode::RelaunchElevated, false) => "일반 사용자",
-            (EditMode::Helper, true) => "편집 가능(인증 필요)",
-            (EditMode::Helper | EditMode::ReadOnly, _) => "보기 전용",
-            (EditMode::AppImage, _) => "보기 전용(AppImage)",
-        }
+        t(match (self.caps.edit_mode, self.elevated) {
+            (EditMode::RelaunchElevated, true) => "status.priv_admin",
+            (EditMode::RelaunchElevated, false) => "status.priv_standard",
+            (EditMode::Helper, true) => "status.edit_auth",
+            (EditMode::Helper | EditMode::ReadOnly, _) => "status.read_only",
+            (EditMode::AppImage, _) => "status.read_only_appimage",
+        })
     }
 
     /// 선택된 라우트를 화면에 보이는 순서대로 돌려준다.
@@ -900,8 +966,9 @@ impl App {
 
     fn confirm_delete_selected(&mut self) {
         let routes = self.selected_routes();
-        if let Some(reason) = self.delete_block(&routes) {
-            self.status = Some((false, reason));
+        if let Some((target, reason)) = self.delete_block(&routes) {
+            // 상태 표시줄 항목: "{목적지} · {이유}" (STS-1).
+            self.status = Some(Err(Error::failed(format!("{target}{}{reason}", text::SEP))));
         } else if !routes.is_empty() {
             self.confirm = Some(Confirm::DeleteRoutes(routes));
         }
@@ -912,33 +979,34 @@ impl App {
         self.form = Some(RouteForm::from_route(r, persistent));
     }
 
-    /// 다중 경로 nexthop 목록 (툴팁).
+    /// 다중 경로 nexthop 목록 (툴팁). 한 줄에 "via {게이트웨이} · {인터페이스} · 가중치 N · 링크 내려감".
     fn hops_text(&self, hops: &[platform::RouteHop]) -> String {
         hops.iter()
             .map(|h| {
-                let via = h
-                    .gateway
-                    .map_or_else(|| "On-link".to_owned(), |g| format!("via {g}"));
-                let mut line = format!("{via} · {}", self.interface_name(h.if_index));
+                let via = h.gateway.map_or_else(
+                    || text::ON_LINK.to_owned(),
+                    |g| format!("{} {g}", text::VIA),
+                );
+                let mut parts = vec![via, self.interface_name(h.if_index)];
                 if h.weight > 1 {
-                    line.push_str(&format!(" · 가중치 {}", h.weight));
+                    parts.push(tf("table.hop_weight", &[("weight", &h.weight.to_string())]));
                 }
                 if h.down {
-                    line.push_str(" · 링크 내려감");
+                    parts.push(t("table.hop_link_down").to_owned());
                 }
-                line
+                parts.join(text::SEP)
             })
             .collect::<Vec<_>>()
             .join("\n")
     }
 
-    /// 확인 대화 상자에 쓰는 한 줄 요약.
+    /// 확인 대화 상자에 쓰는 한 줄 요약 (두 언어 같음).
     fn route_summary(&self, r: &Route) -> String {
         format!(
             "{}  →  {}  ·  {}",
             r.dest_text(),
             if r.is_on_link() {
-                "On-link".to_owned()
+                text::ON_LINK.to_owned()
             } else {
                 r.next_hop.to_string()
             },
@@ -1015,7 +1083,7 @@ impl App {
             }
             Err(e) => {
                 if let Some(form) = &mut self.form {
-                    form.error = Some(e);
+                    form.error = Some(Error::failed(e));
                 }
                 // 일부만 적용됐을 수 있으니 목록은 최신으로 맞춘다 (v0.2.1 과 같음).
                 self.refresh_keep_status();
@@ -1041,11 +1109,8 @@ impl App {
         }
     }
 
-    fn finish(&mut self, result: Result<String, String>) {
-        self.status = Some(match result {
-            Ok(msg) => (true, msg),
-            Err(msg) => (false, msg),
-        });
+    fn finish(&mut self, result: Result<String, Error>) {
+        self.status = Some(result);
         self.refresh_keep_status();
     }
 
@@ -1068,13 +1133,14 @@ impl App {
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
+            let refresh = t("toolbar.btn_refresh");
             if ui
-                .button((icons::rich(Icon::RefreshCw), "새로 고침"))
-                .on_hover_text("F5")
+                .button((icons::rich(Icon::RefreshCw), refresh))
+                .on_hover_text(shortcut_tip(refresh, text::KEY_F5))
                 .clicked()
             {
                 self.refresh();
-                self.status = Some((true, "새로 고침 완료".to_owned()));
+                self.status = Some(Ok(t("status.refreshed").to_owned()));
             }
             ui.separator();
 
@@ -1083,7 +1149,7 @@ impl App {
             if ui
                 .add_enabled(
                     can_edit,
-                    egui::Button::new((icons::rich(Icon::Plus), "추가")),
+                    egui::Button::new((icons::rich(Icon::Plus), t("toolbar.btn_new_route"))),
                 )
                 .on_disabled_hover_text(hint)
                 .clicked()
@@ -1098,12 +1164,12 @@ impl App {
             if ui
                 .add_enabled(
                     can_edit && selected.len() == 1 && edit_block.is_none(),
-                    egui::Button::new((icons::rich(Icon::Pencil), "편집")),
+                    egui::Button::new((icons::rich(Icon::Pencil), t("common.btn_edit"))),
                 )
                 .on_disabled_hover_text(match (can_edit, &edit_block) {
                     (false, _) => hint.to_owned(),
                     (true, Some(reason)) => reason.clone(),
-                    (true, None) => "라우트를 하나만 선택하세요".to_owned(),
+                    (true, None) => t("toolbar.no_single_selection").to_owned(),
                 })
                 .clicked()
                 && let Some(r) = selected.first()
@@ -1111,9 +1177,12 @@ impl App {
                 self.open_edit(r);
             }
             let delete_label = if selected.len() > 1 {
-                format!("삭제 ({})", selected.len())
+                tf(
+                    "toolbar.btn_delete_count",
+                    &[("count", &selected.len().to_string())],
+                )
             } else {
-                "삭제".to_owned()
+                t("common.btn_delete").to_owned()
             };
             let delete_block = self.delete_block(&selected);
             if ui
@@ -1121,11 +1190,11 @@ impl App {
                     can_edit && !selected.is_empty() && delete_block.is_none(),
                     egui::Button::new((icons::rich(Icon::Trash), delete_label)),
                 )
-                .on_hover_text("Delete")
+                .on_hover_text(shortcut_tip(t("common.btn_delete"), text::KEY_DELETE))
                 .on_disabled_hover_text(match (can_edit, &delete_block) {
                     (false, _) => hint.to_owned(),
-                    (true, Some(reason)) => reason.clone(),
-                    (true, None) => "라우트를 선택하세요 (Ctrl/Shift+클릭으로 여러 개)".to_owned(),
+                    (true, Some(block)) => Self::delete_block_tip(block),
+                    (true, None) => t("toolbar.no_selection").to_owned(),
                 })
                 .clicked()
             {
@@ -1133,60 +1202,67 @@ impl App {
             }
 
             ui.separator();
-            ui.selectable_value(&mut self.tab, Tab::Active, "활성 라우트");
+            ui.selectable_value(&mut self.tab, Tab::Active, t("toolbar.view_active"));
             if self.caps.persistent {
                 let count = self.persistent_count();
                 ui.selectable_value(
                     &mut self.tab,
                     Tab::Persistent,
-                    format!("영구 라우트 ({count})"),
+                    tf("toolbar.view_persistent", &[("count", &count.to_string())]),
                 );
             }
 
+            // 오른쪽 끝: [설정][정보] (SockWorker 와 같은 자리, 정보가 맨 끝).
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .button("정보")
-                    .on_hover_text("RouteWorker 정보")
+                    .button(t("toolbar.btn_about"))
+                    .on_hover_text(tf("toolbar.about_tip", &[("app", text::APP_NAME)]))
                     .clicked()
                 {
                     self.about_open = true;
                 }
+                if ui
+                    .button(t("toolbar.btn_settings"))
+                    .on_hover_text(tf("toolbar.settings_tip", &[("app", text::APP_NAME)]))
+                    .clicked()
+                {
+                    self.settings_open = true;
+                }
                 ui.separator();
-                ui.checkbox(&mut self.auto_refresh, "자동 새로 고침");
+                ui.checkbox(&mut self.auto_refresh, t("toolbar.btn_auto_refresh"));
             });
         });
         ui.add_space(4.0);
 
         if self.tab == Tab::Active {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.family, FamilyFilter::V4, "IPv4");
-                ui.selectable_value(&mut self.family, FamilyFilter::V6, "IPv6");
-                ui.selectable_value(&mut self.family, FamilyFilter::All, "전체");
+                ui.selectable_value(&mut self.family, FamilyFilter::V4, text::IPV4);
+                ui.selectable_value(&mut self.family, FamilyFilter::V6, text::IPV6);
+                ui.selectable_value(&mut self.family, FamilyFilter::All, t("filter.family_all"));
                 ui.separator();
                 ui.add(
                     egui::TextEdit::singleline(&mut self.search)
-                        .hint_text((icons::rich(Icon::Search), "검색 (주소, 인터페이스)"))
+                        .hint_text((icons::rich(Icon::Search), t("filter.search_hint")))
                         .desired_width(220.0),
                 );
                 ui.separator();
-                ui.checkbox(&mut self.show_disconnected, "연결 끊긴 인터페이스 포함")
-                    .on_hover_text(match self.caps.command_style {
-                        CommandStyle::Windows => {
-                            "route print 는 연결이 끊긴 인터페이스의 라우트를 보여 주지 않습니다"
-                        }
-                        CommandStyle::IpRoute => {
-                            "케이블이 빠지는 등 링크가 내려간(linkdown) 인터페이스의 라우트는 기본으로 숨깁니다"
-                        }
-                    });
+                ui.checkbox(
+                    &mut self.show_disconnected,
+                    t("filter.btn_show_disconnected"),
+                )
+                .on_hover_text(t(match self.caps.command_style {
+                    CommandStyle::Windows => "filter.show_disconnected_tip_windows",
+                    CommandStyle::IpRoute => "filter.show_disconnected_tip_linux",
+                }));
                 if self.caps.route_filters {
                     ui.separator();
-                    ui.selectable_value(&mut self.all_tables, false, "main 테이블")
-                        .on_hover_text("main 라우팅 테이블만 봅니다 (ip route 와 같음)");
-                    ui.selectable_value(&mut self.all_tables, true, "모든 테이블")
-                        .on_hover_text("local·default 등 다른 테이블의 라우트도 봅니다 (보기 전용)");
+                    ui.selectable_value(&mut self.all_tables, false, t("filter.table_main"))
+                        .on_hover_text(t("filter.table_main_tip"));
+                    ui.selectable_value(&mut self.all_tables, true, t("filter.table_all"))
+                        .on_hover_text(t("filter.table_all_tip"));
                     ui.separator();
-                    ui.checkbox(&mut self.hide_link_local, "fe80::/64 숨김")
-                        .on_hover_text("커널이 인터페이스마다 만드는 IPv6 링크 로컬 라우트를 숨깁니다");
+                    ui.checkbox(&mut self.hide_link_local, t("filter.btn_hide_link_local"))
+                        .on_hover_text(t("filter.hide_link_local_tip"));
                 }
             });
             ui.add_space(4.0);
@@ -1199,12 +1275,12 @@ impl App {
                 icons::label(ui, Icon::TriangleAlert, COLOR_WARN, banner);
                 if relaunch
                     && ui
-                        .button((icons::rich(Icon::Shield), "관리자 권한으로 다시 시작"))
+                        .button((icons::rich(Icon::Shield), t("banner.btn_restart_admin")))
                         .clicked()
                 {
                     match platform::relaunch_elevated() {
                         Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-                        Err(e) => self.status = Some((false, e)),
+                        Err(e) => self.status = Some(Err(e)),
                     }
                 }
             });
@@ -1218,36 +1294,44 @@ impl App {
                 // 작업 스레드에서 변경 중 (Linux). Windows 는 화면 스레드에서 바로 끝나므로 보이지 않는다.
                 _ if self.busy.is_some() => {
                     ui.spinner();
-                    ui.label(self.busy_text().unwrap_or_default())
+                    ui.label(self.busy_text().unwrap_or_default());
                 }
-                Some((true, msg)) => icons::label(ui, Icon::CircleCheck, COLOR_OK, msg),
-                // 인증 취소는 사용자가 한 일이므로 오류가 아닌 안내(경고색)로 보인다.
-                Some((false, msg)) if platform::is_auth_canceled(msg) => {
-                    icons::label(ui, Icon::TriangleAlert, COLOR_WARN, msg)
+                Some(Ok(msg)) => {
+                    icons::label(ui, Icon::CircleCheck, COLOR_OK, msg);
                 }
-                Some((false, msg)) => icons::label(ui, Icon::CircleX, COLOR_ERR, msg),
-                None => ui.weak("준비"),
-            };
+                Some(Err(e)) => error_label(ui, e),
+                None => {
+                    ui.weak(t("status.ready"));
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let selected = self.selected_routes().len();
-                ui.weak(format!(
-                    "{}표시 {}개 / 전체 {}개 · {}{}",
-                    if selected > 0 {
-                        format!("선택 {selected}개 · ")
-                    } else {
-                        String::new()
-                    },
-                    self.visible_routes().len(),
-                    self.routes.len(),
-                    if self.caps.persistent {
-                        format!("영구 {}개 · ", self.persistent_count())
-                    } else {
-                        String::new()
-                    },
-                    self.edit_mode_text(),
-                ));
+                ui.weak(self.status_counts());
             });
         });
+    }
+
+    /// 상태 표시줄 오른쪽: "[선택 N개 · ]M개 중 K개 표시 · [영구 N개 · ]권한" (항목 구분 " · ", STS-1).
+    fn status_counts(&self) -> String {
+        let selected = self.selected_routes().len();
+        let mut items = Vec::new();
+        if selected > 0 {
+            items.push(tf("status.selected", &[("count", &selected.to_string())]));
+        }
+        items.push(tf(
+            "status.shown",
+            &[
+                ("shown", &self.visible_routes().len().to_string()),
+                ("total", &self.routes.len().to_string()),
+            ],
+        ));
+        if self.caps.persistent {
+            items.push(tf(
+                "status.persistent",
+                &[("count", &self.persistent_count().to_string())],
+            ));
+        }
+        items.push(self.edit_mode_text().to_owned());
+        items.join(text::SEP)
     }
 
     /// 필터와 정렬을 적용한 라우트 인덱스 목록.
@@ -1357,16 +1441,22 @@ impl App {
         table
             .min_scrolled_height(0.0)
             .header(ROW_HEIGHT + 2.0, |mut header| {
-                header.col(|ui| self.header_cell(ui, "대상 네트워크", SortColumn::Dest));
                 header.col(|ui| {
-                    ui.strong("넷마스크");
+                    self.header_cell(ui, t("table.col_destination"), SortColumn::Dest);
                 });
-                header.col(|ui| self.header_cell(ui, "게이트웨이", SortColumn::Gateway));
-                header.col(|ui| self.header_cell(ui, "인터페이스", SortColumn::Interface));
-                header.col(|ui| self.header_cell(ui, "메트릭", SortColumn::Metric));
-                header.col(|ui| self.header_cell(ui, "유형", SortColumn::Kind));
+                header.col(|ui| {
+                    ui.strong(t("table.col_netmask"));
+                });
+                header.col(|ui| self.header_cell(ui, t("table.col_gateway"), SortColumn::Gateway));
+                header.col(|ui| {
+                    self.header_cell(ui, t("table.col_interface"), SortColumn::Interface);
+                });
+                header.col(|ui| self.header_cell(ui, t("table.col_metric"), SortColumn::Metric));
+                header.col(|ui| self.header_cell(ui, t("table.col_type"), SortColumn::Kind));
                 if show_persistent {
-                    header.col(|ui| self.header_cell(ui, "영구", SortColumn::Persistent));
+                    header.col(|ui| {
+                        self.header_cell(ui, t("table.col_persistent"), SortColumn::Persistent);
+                    });
                 }
             })
             .body(|body| {
@@ -1379,40 +1469,42 @@ impl App {
                     row.set_selected(self.selected.contains(key));
 
                     // 연결이 끊긴 인터페이스의 라우트는 행 전체를 흐리게 표시한다.
-                    let text = |text: String, monospace: bool| {
-                        let mut text = egui::RichText::new(text);
+                    let cell = |value: String, monospace: bool| {
+                        let mut value = egui::RichText::new(value);
                         if monospace {
-                            text = text.monospace();
+                            value = value.monospace();
                         }
                         if !connected {
-                            text = text.weak();
+                            value = value.weak();
                         }
-                        text
+                        value
                     };
 
                     row.col(|ui| {
-                        ui.label(text(r.dest_text(), true));
+                        ui.label(cell(r.dest_text(), true));
                     });
                     row.col(|ui| {
-                        ui.label(text(r.mask_text(), true));
+                        ui.label(cell(r.mask_text(), true));
                     });
                     row.col(|ui| {
                         if !notes.hops.is_empty() {
                             // 다중 경로 (Linux): nexthop 은 툴팁으로.
-                            ui.label(text(format!("다중 경로 ({})", notes.hops.len()), false))
+                            let multipath = tf(
+                                "table.multipath",
+                                &[("count", &notes.hops.len().to_string())],
+                            );
+                            ui.label(cell(multipath, false))
                                 .on_hover_text(self.hops_text(&notes.hops));
                         } else if let (Some(id), true) = (notes.nhid, r.is_on_link()) {
-                            ui.label(text(format!("nhid {id}"), true));
+                            ui.label(cell(format!("{} {id}", text::NHID), true));
                         } else if notes.type_text.is_some() && r.is_on_link() {
                             // blackhole 등 (Linux): 게이트웨이가 없다.
-                            ui.weak("—");
+                            ui.weak(text::EMPTY);
                         } else if r.is_on_link() {
                             // 게이트웨이를 거치지 않는 라우트. 링크 연결 상태와는 무관하다.
-                            ui.weak("On-link").on_hover_text(
-                                "게이트웨이 없이 인터페이스에서 직접 도달하는 대상입니다",
-                            );
+                            ui.weak(text::ON_LINK).on_hover_text(t("table.on_link_tip"));
                         } else {
-                            ui.label(text(r.next_hop.to_string(), true));
+                            ui.label(cell(r.next_hop.to_string(), true));
                         }
                     });
                     row.col(|ui| {
@@ -1425,43 +1517,46 @@ impl App {
                             names.dedup();
                             names.join(", ")
                         } else if r.if_index == 0 && self.caps.route_filters {
-                            // 장치가 없는 라우트 (Linux blackhole 등).
-                            "—".to_owned()
+                            // 인터페이스가 없는 라우트 (Linux blackhole 등).
+                            text::EMPTY.to_owned()
                         } else {
                             self.interface_name(r.if_index)
                         };
                         if connected {
                             ui.label(name);
                         } else {
-                            ui.weak(format!("{name} (연결 끊김)"));
+                            ui.weak(tf("table.disconnected", &[("name", &name)]));
                         }
                     });
                     row.col(|ui| {
                         if interface_metric {
-                            ui.label(text(self.effective_metric(r).to_string(), false))
-                                .on_hover_text(format!(
-                                    "라우트 메트릭 {} + 인터페이스 메트릭 {}",
-                                    r.metric,
-                                    self.effective_metric(r) - r.metric
+                            let effective = self.effective_metric(r);
+                            ui.label(cell(effective.to_string(), false))
+                                .on_hover_text(tf(
+                                    "table.metric_tip",
+                                    &[
+                                        ("route", &r.metric.to_string()),
+                                        ("interface", &(effective - r.metric).to_string()),
+                                    ],
                                 ));
                         } else {
-                            ui.label(text(r.metric.to_string(), false));
+                            ui.label(cell(r.metric.to_string(), false));
                         }
                     });
                     row.col(|ui| {
-                        let mut kind = r.kind_text();
-                        if let Some(t) = &notes.type_text {
-                            kind = format!("{kind} · {t}");
+                        let mut parts = vec![r.kind_text()];
+                        if let Some(kind) = &notes.type_text {
+                            parts.push(kind.clone());
                         }
-                        if let Some(t) = &notes.other_table {
-                            kind = format!("{kind} · 테이블 {t}");
+                        if let Some(table) = &notes.other_table {
+                            parts.push(tf("table.table_name", &[("table", table)]));
                         }
-                        ui.label(text(kind, false));
+                        ui.label(cell(parts.join(text::SEP), false));
                     });
                     if show_persistent {
                         row.col(|ui| {
                             if self.is_persistent(r) {
-                                icons::label(ui, Icon::Check, COLOR_OK, "영구");
+                                icons::label(ui, Icon::Check, COLOR_OK, t("table.persistent_yes"));
                             }
                         });
                     }
@@ -1499,7 +1594,7 @@ impl App {
                         };
                         let mut edit = ui.add_enabled(
                             elevated && count == 1 && notes.no_edit.is_none(),
-                            egui::Button::new((icons::rich(Icon::Pencil), "편집")),
+                            egui::Button::new((icons::rich(Icon::Pencil), t("common.btn_edit"))),
                         );
                         // 막힌 이유는 Linux 에만 있다 (Windows 는 툴팁 없음, 그대로).
                         if let Some(reason) = &notes.no_edit {
@@ -1510,16 +1605,16 @@ impl App {
                             ui.close();
                         }
                         let delete_label = if count > 1 {
-                            format!("선택한 {count}개 삭제")
+                            tf("menu.btn_delete_selected", &[("count", &count.to_string())])
                         } else {
-                            "삭제".to_owned()
+                            t("common.btn_delete").to_owned()
                         };
                         let mut delete = ui.add_enabled(
                             elevated && delete_block.is_none(),
                             egui::Button::new((icons::rich(Icon::Trash), delete_label)),
                         );
-                        if let Some(reason) = delete_block {
-                            delete = delete.on_disabled_hover_text(reason);
+                        if let Some(block) = &delete_block {
+                            delete = delete.on_disabled_hover_text(Self::delete_block_tip(block));
                         }
                         if delete.clicked() {
                             action = Some(RowAction::DeleteSelected);
@@ -1527,9 +1622,9 @@ impl App {
                         }
                         ui.separator();
                         let copy_label = if count > 1 {
-                            format!("선택한 {count}개를 명령으로 복사")
+                            tf("menu.btn_copy_selected", &[("count", &count.to_string())])
                         } else {
-                            "명령으로 복사".to_owned()
+                            t("menu.btn_copy_command").to_owned()
                         };
                         if ui.button((icons::rich(Icon::Copy), copy_label)).clicked() {
                             action = Some(RowAction::CopySelected);
@@ -1559,10 +1654,7 @@ impl App {
                     // 붙여 넣을 셸의 줄바꿈 (Windows: CRLF).
                     let newline = if cfg!(windows) { "\r\n" } else { "\n" };
                     ui.ctx().copy_text(commands.join(newline));
-                    self.status = Some((
-                        true,
-                        format!("명령 {}개를 클립보드에 복사했습니다", commands.len()),
-                    ));
+                    self.status = Some(Ok(tn("status.copied_commands", commands.len(), &[])));
                 }
             }
             None => {}
@@ -1574,13 +1666,10 @@ impl App {
             self.profiles_table(ui);
             return;
         }
-        ui.weak(
-            "재부팅 후에도 유지되는 IPv4 라우트입니다 (route -p 와 같은 레지스트리 저장소). \
-             여기서 삭제해도 현재 활성 라우트는 그대로 남습니다.",
-        );
+        ui.weak(t("persistent.registry_intro"));
         ui.add_space(6.0);
         if self.persistent.is_empty() {
-            ui.label("저장된 영구 라우트가 없습니다.");
+            ui.label(t("persistent.registry_empty"));
             return;
         }
 
@@ -1600,11 +1689,11 @@ impl App {
             .min_scrolled_height(0.0)
             .header(ROW_HEIGHT + 2.0, |mut header| {
                 for title in [
-                    "대상 네트워크",
-                    "넷마스크",
-                    "게이트웨이",
-                    "메트릭",
-                    "현재 상태",
+                    t("table.col_destination"),
+                    t("table.col_netmask"),
+                    t("table.col_gateway"),
+                    t("table.col_metric"),
+                    t("persistent.col_status"),
                     "",
                 ] {
                     header.col(|ui| {
@@ -1631,23 +1720,26 @@ impl App {
                     });
                     row.col(|ui| {
                         ui.label(if p.metric < 0 {
-                            "기본값".to_owned()
+                            t("persistent.metric_default").to_owned()
                         } else {
                             p.metric.to_string()
                         });
                     });
                     row.col(|ui| {
                         if active {
-                            ui.colored_label(COLOR_OK, "활성");
+                            ui.colored_label(COLOR_OK, t("persistent.state_active"));
                         } else {
-                            ui.weak("비활성");
+                            ui.weak(t("persistent.state_inactive"));
                         }
                     });
                     row.col(|ui| {
                         if ui
                             .add_enabled(
                                 elevated,
-                                egui::Button::new((icons::rich(Icon::Trash), "삭제")),
+                                egui::Button::new((
+                                    icons::rich(Icon::Trash),
+                                    t("common.btn_delete"),
+                                )),
                             )
                             .on_disabled_hover_text(hint)
                             .clicked()
@@ -1663,22 +1755,19 @@ impl App {
         }
     }
 
-    /// 프로필 방식(Linux NM)의 영구 탭: NM 연결 프로필별로 묶어 저장 위치·활성 장치와 함께 보인다.
+    /// 프로필 방식(Linux NM)의 영구 탭: NM 연결 프로필별로 묶어 저장 위치·활성 인터페이스와 함께 보인다.
     fn profiles_table(&mut self, ui: &mut egui::Ui) {
-        ui.weak(
-            "NetworkManager 연결 프로필에 저장된 라우트입니다 (재부팅 후에도 유지). \
-             저장·삭제하면 NetworkManager 가 그 장치에 바로 다시 적용하므로, 여기서 삭제하면 활성 라우트도 함께 지워집니다.",
-        );
+        ui.weak(t("persistent.nm_intro"));
         if let Some(error) = &self.pstate_error {
             icons::label(ui, Icon::CircleX, COLOR_ERR, error);
         }
         ui.add_space(6.0);
         if self.groups.is_empty() {
-            ui.label(if self.pstate_loaded {
-                "NetworkManager 프로필에 저장된 라우트가 없습니다."
+            ui.label(t(if self.pstate_loaded {
+                "persistent.nm_empty"
             } else {
-                "NetworkManager 정보를 읽는 중…"
-            });
+                "persistent.nm_loading"
+            }));
             return;
         }
 
@@ -1693,13 +1782,17 @@ impl App {
                         ui.strong(&group.name);
                         ui.weak("·");
                         if group.devices.is_empty() {
-                            ui.weak("활성 장치 없음 (연결되면 적용)");
+                            ui.weak(t("persistent.group_no_interface"));
                         } else {
-                            ui.label(format!("장치 {}", group.devices.join(", ")));
+                            ui.label(tn(
+                                "persistent.group_interfaces",
+                                group.devices.len(),
+                                &[("interfaces", &group.devices.join(", "))],
+                            ));
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.weak("저장 위치");
+                        ui.weak(t("persistent.storage"));
                         // 파일 경로는 고정폭, "메모리 전용" 같은 문구는 보통 글꼴.
                         if group.storage.starts_with('/') {
                             ui.monospace(&group.storage);
@@ -1725,11 +1818,11 @@ impl App {
                             .column(Column::remainder().at_least(60.0))
                             .header(ROW_HEIGHT + 2.0, |mut header| {
                                 for title in [
-                                    "대상 네트워크",
-                                    "게이트웨이",
-                                    "메트릭",
-                                    "테이블·속성",
-                                    "현재 상태",
+                                    t("table.col_destination"),
+                                    t("table.col_gateway"),
+                                    t("table.col_metric"),
+                                    t("persistent.col_table_attrs"),
+                                    t("persistent.col_status"),
                                     "",
                                 ] {
                                     header.col(|ui| {
@@ -1750,9 +1843,8 @@ impl App {
                                             ui.monospace(gw.to_string());
                                         }
                                         None => {
-                                            ui.weak("On-link").on_hover_text(
-                                                "게이트웨이 없이 인터페이스에서 직접 도달하는 대상입니다",
-                                            );
+                                            ui.weak(text::ON_LINK)
+                                                .on_hover_text(t("table.on_link_tip"));
                                         }
                                     });
                                     row.col(|ui| match e.metric {
@@ -1760,34 +1852,44 @@ impl App {
                                             ui.label(m.to_string());
                                         }
                                         None => {
-                                            ui.label("기본값").on_hover_text(
-                                                "연결의 기본 메트릭(route-metric)을 따릅니다",
-                                            );
+                                            ui.label(t("persistent.metric_default"))
+                                                .on_hover_text(t("persistent.metric_default_tip"));
                                         }
                                     });
                                     row.col(|ui| {
                                         let mut parts: Vec<String> = Vec::new();
-                                        if let Some(t) = e.table {
-                                            parts.push(format!("테이블 {t}"));
+                                        if let Some(table) = e.table {
+                                            parts.push(tf(
+                                                "table.table_name",
+                                                &[("table", &table.to_string())],
+                                            ));
                                         }
-                                        parts.extend(e.attrs.iter().map(|(k, v)| format!("{k}={v}")));
+                                        parts.extend(
+                                            e.attrs.iter().map(|(k, v)| format!("{k}={v}")),
+                                        );
                                         if parts.is_empty() {
-                                            ui.weak("—");
+                                            ui.weak(text::EMPTY);
                                         } else {
-                                            ui.label(parts.join(" · "));
+                                            ui.label(parts.join(text::SEP));
                                         }
                                     });
                                     row.col(|ui| {
                                         if active {
-                                            ui.colored_label(COLOR_OK, "활성");
+                                            ui.colored_label(
+                                                COLOR_OK,
+                                                t("persistent.state_active"),
+                                            );
                                         } else {
-                                            ui.weak("비활성");
+                                            ui.weak(t("persistent.state_inactive"));
                                         }
                                     });
                                     row.col(|ui| {
                                         let mut button = ui.add_enabled(
                                             can_edit && group.locked.is_none(),
-                                            egui::Button::new((icons::rich(Icon::Trash), "삭제")),
+                                            egui::Button::new((
+                                                icons::rich(Icon::Trash),
+                                                t("common.btn_delete"),
+                                            )),
                                         );
                                         button = match &group.locked {
                                             Some(reason) => button.on_disabled_hover_text(reason),
@@ -1818,44 +1920,44 @@ impl App {
 
         let modal = egui::Modal::new(egui::Id::unique("route_form")).show(ctx, |ui| {
             ui.set_width(460.0);
-            ui.heading(if form.editing.is_some() {
-                "라우트 편집"
+            ui.heading(t(if form.editing.is_some() {
+                "form.title_edit"
             } else {
-                "라우트 추가"
-            });
+                "form.title_new"
+            }));
             ui.add_space(8.0);
 
             egui::Grid::new("route_form_grid")
                 .num_columns(2)
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
-                    ui.label("대상 네트워크");
+                    ui.label(t("form.destination"));
                     ui.add(
                         egui::TextEdit::singleline(&mut form.dest)
-                            .hint_text("예: 10.0.0.0 또는 10.0.0.0/8")
+                            .hint_text(t("form.destination_hint"))
                             .desired_width(300.0),
                     );
                     ui.end_row();
 
-                    ui.label("넷마스크 / 프리픽스");
+                    ui.label(t("form.netmask"));
                     ui.add(
                         egui::TextEdit::singleline(&mut form.mask)
-                            .hint_text("예: 255.0.0.0 또는 8 (비우면 호스트 라우트)")
+                            .hint_text(t("form.netmask_hint"))
                             .desired_width(300.0),
                     );
                     ui.end_row();
 
-                    ui.label("게이트웨이");
+                    ui.label(t("form.gateway"));
                     ui.add(
                         egui::TextEdit::singleline(&mut form.gateway)
-                            .hint_text("예: 192.168.0.1 (비우면 on-link)")
+                            .hint_text(t("form.gateway_hint"))
                             .desired_width(300.0),
                     );
                     ui.end_row();
 
-                    ui.label("인터페이스");
+                    ui.label(t("form.interface"));
                     let selected_text = match form.if_index {
-                        None => "자동 (게이트웨이 기준)".to_owned(),
+                        None => t("form.interface_auto").to_owned(),
                         Some(index) => self
                             .interface(index)
                             .map_or_else(|| format!("#{index}"), Interface::label),
@@ -1864,7 +1966,7 @@ impl App {
                         .selected_text(selected_text)
                         .width(308.0)
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut form.if_index, None, "자동 (게이트웨이 기준)");
+                            ui.selectable_value(&mut form.if_index, None, t("form.interface_auto"));
                             for iface in &self.interfaces {
                                 ui.selectable_value(
                                     &mut form.if_index,
@@ -1875,29 +1977,25 @@ impl App {
                         });
                     ui.end_row();
 
-                    ui.label("메트릭");
+                    ui.label(t("form.metric"));
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::DragValue::new(&mut form.metric).range(0..=self.caps.max_metric),
                         );
                         if self.caps.interface_metric {
-                            ui.weak("실제 값 = 이 값 + 인터페이스 메트릭");
+                            ui.weak(t("form.metric_effective_note"));
                         }
                     });
                     ui.end_row();
 
                     if self.caps.persistent {
-                        ui.label("영구 라우트");
+                        ui.label(t("form.persistent"));
                         ui.checkbox(
                             &mut form.persistent,
-                            match self.caps.persistent_mode {
-                                PersistentMode::Registry => {
-                                    "재부팅 후에도 유지 (IPv4, 게이트웨이 필수)"
-                                }
-                                PersistentMode::Profiles => {
-                                    "재부팅 후에도 유지 (NetworkManager 프로필에 저장)"
-                                }
-                            },
+                            t(match self.caps.persistent_mode {
+                                PersistentMode::Registry => "form.persistent_check_registry",
+                                PersistentMode::Profiles => "form.persistent_check_nm",
+                            }),
                         );
                         ui.end_row();
                     }
@@ -1908,16 +2006,19 @@ impl App {
             let mut blocked = false;
             match form.build(&self.interfaces, self.caps.persistent_mode) {
                 Ok(spec) => {
-                    ui.weak(format!(
-                        "적용 내용: {}/{} → {} · {}",
-                        spec.dest,
-                        spec.prefix_len,
-                        spec.gateway
-                            .map_or_else(|| "on-link".to_owned(), |g| g.to_string()),
-                        self.interface_name(spec.if_index),
+                    let gateway = spec
+                        .gateway
+                        .map_or_else(|| text::ON_LINK_LOWER.to_owned(), |g| g.to_string());
+                    ui.weak(tf(
+                        "form.preview",
+                        &[
+                            ("target", &format!("{}/{}", spec.dest, spec.prefix_len)),
+                            ("gateway", &gateway),
+                            ("interface", &self.interface_name(spec.if_index)),
+                        ],
                     ));
                     if !self.caps.interface_metric && spec.dest.is_ipv6() && spec.metric == 0 {
-                        ui.weak("IPv6 메트릭 0 은 커널이 1024 로 저장합니다.");
+                        ui.weak(t("form.ipv6_metric_zero"));
                     }
                     if self.caps.persistent_mode == PersistentMode::Profiles && form.persistent {
                         // NM 프로필에 저장 (Linux): 어느 프로필에 들어가는지, 새 파일, Reapply 의 부작용.
@@ -1933,7 +2034,7 @@ impl App {
                             icons::label(ui, Icon::TriangleAlert, COLOR_WARN, warning);
                         }
                     } else if let Some(warning) = platform::add_route_warning(&self.pstate, &spec) {
-                        // "지금만" 추가·편집 (Linux: NM 이 관리하는 장치면 NM 이 지울 수 있다).
+                        // "지금만" 추가·편집 (Linux: NM 이 관리하는 인터페이스면 NM 이 지울 수 있다).
                         icons::label(ui, Icon::TriangleAlert, COLOR_WARN, warning);
                     }
                 }
@@ -1943,24 +2044,20 @@ impl App {
                 Err(_) => {}
             }
             if let Some(error) = &form.error {
-                if platform::is_auth_canceled(error) {
-                    icons::label(ui, Icon::TriangleAlert, COLOR_WARN, error);
-                } else {
-                    icons::label(ui, Icon::CircleX, COLOR_ERR, error);
-                }
+                error_label(ui, error);
             }
 
             ui.add_space(10.0);
             let busy = self.busy_text();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("취소").clicked() {
+                if ui.button(t("common.btn_cancel")).clicked() {
                     cancel = true;
                 }
-                let label = if form.editing.is_some() {
-                    "변경 적용"
+                let label = t(if form.editing.is_some() {
+                    "form.btn_apply"
                 } else {
-                    "추가"
-                };
+                    "form.btn_add"
+                });
                 // 변경 중(Linux 작업 스레드)이거나 영구 저장을 할 수 없으면 끈다. Windows 는 언제나 켜져 있다.
                 if ui
                     .add_enabled(busy.is_none() && !blocked, egui::Button::new(label))
@@ -1997,14 +2094,15 @@ impl App {
             match &confirm {
                 Confirm::DeleteRoutes(routes) => {
                     if let [r] = routes.as_slice() {
-                        ui.heading("라우트 삭제");
+                        ui.heading(t("confirm.delete_title"));
                         ui.add_space(8.0);
-                        ui.label("다음 라우트를 삭제할까요?");
+                        ui.label(t("confirm.delete_question"));
                         ui.monospace(self.route_summary(r));
                     } else {
-                        ui.heading(format!("라우트 {}개 삭제", routes.len()));
+                        let count = routes.len().to_string();
+                        ui.heading(tf("confirm.delete_many_title", &[("count", &count)]));
                         ui.add_space(8.0);
-                        ui.label(format!("선택한 라우트 {}개를 삭제할까요?", routes.len()));
+                        ui.label(tf("confirm.delete_many_question", &[("count", &count)]));
                         egui::ScrollArea::vertical()
                             .max_height(220.0)
                             .auto_shrink([false, true])
@@ -2018,15 +2116,14 @@ impl App {
                     let persistent = routes.iter().filter(|r| self.is_persistent(r)).count();
                     if persistent > 0 {
                         ui.add_space(6.0);
-                        ui.label(match self.caps.persistent_mode {
-                            PersistentMode::Registry => {
-                                format!("영구 라우트 항목 {persistent}개도 함께 삭제됩니다.")
-                            }
-                            PersistentMode::Profiles => format!(
-                                "NetworkManager 프로필에 저장된 라우트 {persistent}개는 프로필에서도 지웁니다 \
-                                 (그 장치에 다시 적용합니다)."
-                            ),
-                        });
+                        ui.label(tn(
+                            match self.caps.persistent_mode {
+                                PersistentMode::Registry => "confirm.also_registry",
+                                PersistentMode::Profiles => "confirm.also_profile",
+                            },
+                            persistent,
+                            &[],
+                        ));
                     }
                     if routes.iter().any(Route::is_default) {
                         ui.add_space(6.0);
@@ -2034,7 +2131,7 @@ impl App {
                             ui,
                             Icon::TriangleAlert,
                             COLOR_WARN,
-                            "기본 경로가 포함되어 있습니다. 삭제하면 외부 네트워크 연결이 끊길 수 있습니다.",
+                            t("confirm.default_route_warning"),
                         );
                     }
                     match self.caps.persistent_mode {
@@ -2046,10 +2143,7 @@ impl App {
                                     ui,
                                     Icon::TriangleAlert,
                                     COLOR_WARN,
-                                    format!(
-                                        "시스템이 자동으로 만든 라우트 {automatic}개가 포함되어 있습니다. \
-                                         삭제해도 다시 생길 수 있습니다."
-                                    ),
+                                    tn("confirm.automatic_warning", automatic, &[]),
                                 );
                             }
                         }
@@ -2057,48 +2151,57 @@ impl App {
                             // Linux: 다시 생기는지는 라우트를 만든 곳(proto)에 따라 다르다.
                             let pending: Vec<&Route> =
                                 routes.iter().filter(|r| !self.is_persistent(r)).collect();
-                            for (text, warn) in linux_comeback_notes(&pending) {
+                            for (note, warn) in linux_comeback_notes(&pending) {
                                 ui.add_space(6.0);
                                 if warn {
-                                    icons::label(ui, Icon::TriangleAlert, COLOR_WARN, text);
+                                    icons::label(ui, Icon::TriangleAlert, COLOR_WARN, note);
                                 } else {
-                                    ui.weak(text);
+                                    ui.weak(note);
                                 }
                             }
                         }
                     }
                 }
                 Confirm::DeletePersistent(p) => {
-                    ui.heading("영구 라우트 삭제");
+                    ui.heading(t("confirm.persistent_delete_title"));
                     ui.add_space(8.0);
-                    ui.label("다음 영구 라우트 항목을 삭제할까요?");
-                    ui.monospace(format!("{} mask {}  →  {}", p.dest, p.mask, p.gateway));
-                    ui.weak("현재 활성 라우트는 유지되며, 다음 부팅부터 적용되지 않습니다.");
+                    ui.label(t("confirm.registry_delete_question"));
+                    ui.monospace(format!(
+                        "{} {} {}  →  {}",
+                        p.dest,
+                        text::MASK,
+                        p.mask,
+                        p.gateway
+                    ));
+                    ui.weak(t("confirm.registry_delete_note"));
                 }
                 Confirm::ProfileEntry(e) => {
-                    ui.heading("영구 라우트 삭제");
+                    ui.heading(t("confirm.persistent_delete_title"));
                     ui.add_space(8.0);
-                    ui.label(format!(
-                        "NetworkManager 프로필 '{}' 에서 다음 항목을 삭제할까요?",
-                        e.group
+                    ui.label(tf(
+                        "confirm.profile_delete_question",
+                        &[("profile", &e.group)],
                     ));
                     ui.monospace(e.summary());
                     // Windows 와 달리 활성 라우트도 지워진다 (Reapply, docs/LINUX.md 6절).
-                    ui.weak(if e.if_indexes.is_empty() {
-                        "이 프로필이 활성인 장치가 없어 지금의 활성 라우트는 바뀌지 않습니다. 다음 연결부터 적용되지 않습니다."
+                    ui.weak(t(if e.if_indexes.is_empty() {
+                        "confirm.profile_delete_inactive"
                     } else {
-                        "프로필을 저장한 뒤 그 장치에 바로 다시 적용하므로, 이 라우트는 활성 라우트에서도 지워집니다."
-                    });
+                        "confirm.profile_delete_active"
+                    }));
                 }
             }
             ui.add_space(10.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("취소").clicked() {
+                if ui.button(t("common.btn_cancel")).clicked() {
                     no = true;
                 }
                 // 변경 중(Linux 작업 스레드)에는 끈다. Windows 는 언제나 켜져 있다.
                 if ui
-                    .add_enabled(self.busy.is_none(), egui::Button::new("삭제"))
+                    .add_enabled(
+                        self.busy.is_none(),
+                        egui::Button::new(t("common.btn_delete")),
+                    )
                     .clicked()
                 {
                     yes = true;
@@ -2111,12 +2214,16 @@ impl App {
                 // Linux: 도우미를 한 번 띄워 차례로 지운다 (인증 한 번). Windows: 그대로.
                 Confirm::DeleteRoutes(routes) => self.delete_job(&routes),
                 Confirm::DeletePersistent(p) => Box::new(move || {
-                    platform::persistent_delete(&p)
-                        .map(|()| format!("영구 라우트 {} 삭제됨", p.dest))
+                    platform::persistent_delete(&p).map(|()| {
+                        tf(
+                            "result.persistent_deleted",
+                            &[("target", &p.dest.to_string())],
+                        )
+                    })
                 }),
                 Confirm::ProfileEntry(e) => Box::new(move || {
                     platform::persistent_remove(std::slice::from_ref(&e))
-                        .map(|()| format!("영구 라우트 {} 삭제됨", e.dest_text()))
+                        .map(|()| tf("result.persistent_deleted", &[("target", &e.dest_text())]))
                 }),
             };
             self.start_job(false, job);
@@ -2147,12 +2254,12 @@ impl App {
                 ui.add(egui::Image::new((icon.id(), egui::vec2(72.0, 72.0))));
                 ui.add_space(6.0);
                 ui.heading(APP_TITLE);
-                ui.label(format!("버전 {}", env!("CARGO_PKG_VERSION")));
-                ui.add_space(6.0);
-                ui.label(format!(
-                    "{} 라우팅 테이블을 조회하고 추가·편집·삭제하는 도구",
-                    self.caps.os_name
+                ui.label(tf(
+                    "about.version",
+                    &[("version", env!("CARGO_PKG_VERSION"))],
                 ));
+                ui.add_space(6.0);
+                ui.label(tf("about.description", &[("os", self.caps.os_name)]));
                 ui.add_space(14.0);
                 ui.separator();
                 // 로고 여백: 마크 높이의 1/4 이상 (브랜드 규칙). 최소 폭 140px.
@@ -2164,13 +2271,13 @@ impl App {
                     egui::vec2(w, w * lh as f32 / lw as f32),
                 )));
                 ui.add_space(14.0);
-                ui.label(PUBLISHER);
-                ui.weak(COPYRIGHT);
-                ui.weak("MIT 라이선스");
+                ui.label(text::PUBLISHER);
+                ui.weak(text::COPYRIGHT);
+                ui.weak(t("about.license"));
                 // 서드파티 라이선스 고지 (용어: GLOSSARY G-33). 파일이 없으면 흐리게 두고 그렇다고 적는다.
                 let notices = notices_path();
                 let resp = ui
-                    .add_enabled(notices.is_some(), egui::Link::new("서드파티 라이선스"))
+                    .add_enabled(notices.is_some(), egui::Link::new(t("about.third_party")))
                     .on_hover_text(NOTICES_FILE)
                     .on_disabled_hover_text(notices_missing_text());
                 if notices.is_none() {
@@ -2180,22 +2287,74 @@ impl App {
                     && let Some(p) = notices
                     && let Err(e) = open_file(p)
                 {
-                    self.status = Some((false, format!("{NOTICES_FILE}을 열지 못했습니다: {e}")));
+                    let op = tf("op.open_notices", &[("file", NOTICES_FILE)]);
+                    self.status = Some(Err(Error::failed(tf(
+                        "error.op_failed",
+                        &[("op", &op), ("reason", &e.to_string())],
+                    ))));
                 }
                 ui.add_space(6.0);
-                ui.hyperlink_to("RouteWorker 제품 페이지", PRODUCT_URL);
-                ui.hyperlink_to("dhplab.com", WEBSITE_URL);
-                ui.hyperlink_to("GitHub 저장소", REPO_URL);
+                ui.hyperlink_to(
+                    tf("about.product_page", &[("app", text::APP_NAME)]),
+                    t("about.product_url"),
+                );
+                ui.hyperlink_to(text::WEBSITE_LABEL, WEBSITE_URL);
+                ui.hyperlink_to(t("about.repository"), REPO_URL);
             });
             ui.add_space(10.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("닫기").clicked() {
+                if ui.button(t("common.btn_close")).clicked() {
                     close = true;
                 }
             });
         });
         if close || modal.should_close() {
             self.about_open = false;
+        }
+    }
+
+    /// 설정 창 (SockWorker 설정 창과 같은 방식): 화면 언어. 고르면 바로 바뀌고 설정 파일에 남는다.
+    fn settings_dialog(&mut self, ctx: &egui::Context) {
+        if !self.settings_open {
+            return;
+        }
+        let before = self.settings.lang;
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.heading(t("settings.title"));
+            ui.add_space(8.0);
+            egui::Grid::new("settings_grid")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label(t("settings.lang"));
+                    egui::ComboBox::from_id_salt("settings_lang")
+                        .selected_text(lang_setting_name(self.settings.lang))
+                        .width(220.0)
+                        .show_ui(ui, |ui| {
+                            for v in LangSetting::ALL {
+                                ui.selectable_value(
+                                    &mut self.settings.lang,
+                                    v,
+                                    lang_setting_name(v),
+                                );
+                            }
+                        });
+                    ui.end_row();
+                });
+            ui.add_space(10.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(t("common.btn_close")).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if self.settings.lang != before {
+            self.language_changed();
+        }
+        if close || modal.should_close() {
+            self.settings_open = false;
         }
     }
 }
@@ -2209,11 +2368,12 @@ impl eframe::App for App {
             // 경과 시간 표시를 갱신한다.
             ctx.request_repaint_after(Duration::from_millis(250));
         }
-        let dialog_open = self.form.is_some() || self.confirm.is_some() || self.about_open;
+        let dialog_open =
+            self.form.is_some() || self.confirm.is_some() || self.about_open || self.settings_open;
 
         if !dialog_open && ui.input(|i| i.key_pressed(egui::Key::F5)) {
             self.refresh();
-            self.status = Some((true, "새로 고침 완료".to_owned()));
+            self.status = Some(Ok(t("status.refreshed").to_owned()));
         }
         // 목록 단축키. 검색창 등에 입력 중일 때는 가로채지 않는다.
         if !dialog_open && self.tab == Tab::Active && !ctx.text_edit_focused() {
@@ -2259,6 +2419,7 @@ impl eframe::App for App {
         self.form_dialog(&ctx);
         self.confirm_dialog(&ctx);
         self.about_dialog(&ctx);
+        self.settings_dialog(&ctx);
     }
 }
 
@@ -2314,6 +2475,10 @@ mod tests {
         assert!(linux_comeback_notes(&[]).is_empty());
     }
 
+    fn failed(m: &str) -> Error {
+        Error::failed(m)
+    }
+
     #[test]
     fn delete_summary_texts() {
         assert_eq!(
@@ -2325,19 +2490,21 @@ mod tests {
             Ok("라우트 3개 삭제됨".into())
         );
         assert_eq!(
-            delete_summary(0, vec!["a: e".into()], String::new()),
-            Err("a: e".into())
+            delete_summary(0, vec![failed("a · e")], String::new()),
+            Err(failed("a · e"))
         );
+        // 상태 표시줄 항목은 " · " 로 잇는다 (em dash·쌍점 없음, STS-1).
         assert_eq!(
-            delete_summary(2, vec!["a: e".into(), "b: f".into()], String::new()),
-            Err("2개 삭제, 2개 실패 — a: e".into())
+            delete_summary(2, vec![failed("a · e"), failed("b · f")], String::new()),
+            Err(failed("2개 삭제, 2개 실패 · a · e"))
         );
     }
 
     /// 인증 취소: 한 개든 여러 개든 같은 안내, 일부가 이미 지워졌으면 그 사실도 알린다. 다른 실패는 그대로.
+    /// 안내인지는 문구가 아니라 종류로 가린다.
     #[test]
     fn delete_summary_auth_canceled() {
-        let c = || "인증을 취소해 라우트를 바꾸지 않았습니다.".to_owned();
+        let c = || Error::canceled(t("error.auth_canceled"));
         assert_eq!(delete_summary(0, vec![c()], String::new()), Err(c()));
         assert_eq!(
             delete_summary(0, vec![c(), c(), c()], String::new()),
@@ -2345,38 +2512,102 @@ mod tests {
         );
         assert_eq!(
             delete_summary(2, vec![c(), c()], String::new()),
-            Err("라우트 2개는 삭제했습니다. 인증을 취소해 나머지 2개는 바꾸지 않았습니다.".into())
+            Err(Error::canceled(
+                "라우트 2개를 삭제했습니다 · 인증을 취소해 나머지 2개는 바꾸지 않았습니다"
+            ))
         );
         assert_eq!(
-            delete_summary(1, vec!["a: e".into(), c()], String::new()),
-            Err("1개 삭제, 1개 실패 — a: e (인증 취소로 1개는 바꾸지 않음)".into())
+            delete_summary(1, vec![failed("a · e"), c()], String::new()),
+            Err(failed(
+                "1개 삭제, 1개 실패 · a · e (인증 취소로 1개는 바꾸지 않음)"
+            ))
         );
-        for msg in [
+        for e in [
             delete_summary(0, vec![c()], String::new()).unwrap_err(),
             delete_summary(2, vec![c()], String::new()).unwrap_err(),
         ] {
-            assert!(platform::is_auth_canceled(&msg), "{msg}");
+            assert!(e.is_auth_canceled(), "{e}");
         }
         // 실패 문구는 안내로 보이지 않는다.
-        let failed = delete_summary(1, vec!["a: e".into(), c()], String::new()).unwrap_err();
-        assert!(!failed.contains("인증을 취소해"), "{failed}");
-        assert!(!platform::is_auth_canceled(&failed));
+        let error = delete_summary(1, vec![failed("a · e"), c()], String::new()).unwrap_err();
+        assert!(!error.is_auth_canceled(), "{error}");
+        // 영어 화면에서도 종류가 같다.
+        let _en = i18n::test_lang(Lang::En);
+        let c = || Error::canceled(t("error.auth_canceled"));
+        let e = delete_summary(2, vec![c()], String::new()).unwrap_err();
+        assert_eq!(
+            e,
+            "2 deleted · 1 not changed because authentication was canceled"
+        );
+        assert!(e.is_auth_canceled());
+    }
+
+    #[test]
+    fn failure_lines_keep_the_kind() {
+        let r = route("10.0.0.0", 8, RouteKind::Static);
+        assert_eq!(
+            failure_line(&r, failed("라우트 삭제 실패 · x")),
+            failed("10.0.0.0/8 · 라우트 삭제 실패 · x")
+        );
+        let c = Error::canceled(t("error.auth_canceled"));
+        assert_eq!(failure_line(&r, c.clone()), c);
     }
 
     #[test]
     fn partial_failure_texts() {
         assert_eq!(
-            after_partial("영구 항목은 지웠지만", "x 실패", "취소 안내"),
-            "영구 항목은 지웠지만 x 실패"
+            after_partial(
+                "error.persistent_removed_but",
+                failed("x 실패"),
+                "error.persistent_removed_canceled"
+            ),
+            failed("영구 항목을 지웠습니다 · x 실패")
+        );
+        let canceled = after_partial(
+            "error.persistent_removed_but",
+            Error::canceled(t("error.auth_canceled")),
+            "error.persistent_removed_canceled",
+        );
+        assert!(canceled.is_auth_canceled());
+        assert_eq!(
+            canceled,
+            "영구 항목을 지웠습니다 · 인증을 취소해 지금 쓸 라우트는 추가하지 않았습니다"
+        );
+        // 원문(툴팁)은 앞에 한 일을 붙여도 남는다.
+        let with_detail = failed("x").with_detail("raw");
+        assert_eq!(
+            after("error.active_changed_but", with_detail).detail(),
+            Some("raw")
+        );
+    }
+
+    #[test]
+    fn shortcut_tips_follow_the_language() {
+        assert_eq!(
+            shortcut_tip(t("toolbar.btn_refresh"), text::KEY_F5),
+            "새로 고침 (F5)"
+        );
+        let _en = i18n::test_lang(Lang::En);
+        assert_eq!(
+            shortcut_tip(t("toolbar.btn_refresh"), text::KEY_F5),
+            "Refresh (F5)"
         );
         assert_eq!(
-            after_partial(
-                "영구 항목은 지웠지만",
-                "인증을 취소해 라우트를 바꾸지 않았습니다.",
-                "취소 안내"
-            ),
-            "취소 안내"
+            shortcut_tip(t("common.btn_delete"), text::KEY_DELETE),
+            "Delete (Delete)"
         );
+    }
+
+    #[test]
+    fn language_settings_map_to_languages() {
+        assert_eq!(lang_of(LangSetting::Ko), Lang::Ko);
+        assert_eq!(lang_of(LangSetting::En), Lang::En);
+        assert_eq!(lang_of(LangSetting::System), i18n::os_lang());
+        // 언어 이름은 어느 화면에서나 그 언어 자신의 글자다.
+        let _en = i18n::test_lang(Lang::En);
+        assert_eq!(lang_setting_name(LangSetting::System), "System");
+        assert_eq!(lang_setting_name(LangSetting::Ko), text::LANG_NAME_KO);
+        assert_eq!(lang_setting_name(LangSetting::En), "English");
     }
 
     #[test]

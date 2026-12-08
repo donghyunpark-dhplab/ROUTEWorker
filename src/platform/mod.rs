@@ -1,11 +1,15 @@
 //! 화면과 OS 라우팅 사이의 경계. 화면(`app.rs`)은 OS 에 이 모듈로만 닿는다.
 //!
 //! 컴파일하는 OS 의 백엔드 하나(`windows` 또는 `linux`)를 고르고, 함수 모양은 여기서 고정한다.
-//! 오류는 화면에 그대로 보일 한국어 문구다.
+//! 오류는 화면에 그대로 보일 문구와 그 종류다([`Error`]). 문구는 부를 때의 화면 언어(`crate::i18n`)로 만든다.
 
+use std::fmt;
 use std::net::IpAddr;
+use std::ops::Deref;
 
+use crate::i18n::{t, tf};
 use crate::model::{Interface, PersistentRoute, Route, RouteSpec};
+use crate::text;
 
 #[cfg(windows)]
 mod windows;
@@ -18,12 +22,104 @@ mod linux;
 use self::linux as imp;
 
 #[cfg(not(any(windows, target_os = "linux")))]
-compile_error!("RouteWorker 는 Windows 와 Linux 만 지원합니다.");
+compile_error!("RouteWorker supports Windows and Linux only.");
 
-/// 이 문구가 사용자가 인증 창을 닫아 라우트를 바꾸지 않았다는 안내인지 (Linux 의 pkexec 취소). 화면은 이런
-/// 문구를 오류(빨강)가 아닌 안내(경고색)로 보인다. Windows 백엔드는 이 표지를 만들지 않으므로 항상 `false`.
-pub fn is_auth_canceled(message: &str) -> bool {
-    message.contains("인증을 취소해")
+/// 실패의 종류. 화면은 종류로 색을 고른다 (문구의 글자로 가리지 않는다. 영어 화면에서도 같게).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// 실패 (빨강).
+    Failed,
+    /// 사용자가 인증 창을 닫았거나 인증이 거부되어 바꾸지 않았다 (Linux 의 pkexec 취소, NetworkManager 의
+    /// 인증 거부). 사용자가 한 일이므로 오류가 아닌 안내(경고색)로 보인다. Windows 백엔드는 만들지 않는다.
+    AuthCanceled,
+}
+
+/// 화면에 보일 실패: 문구, 종류, 그리고 툴팁에만 보일 원문(도우미가 보낸 영어 문구 등).
+///
+/// 문구로 쓰기 쉽게 `str` 처럼 읽힌다 (`Deref`, `Display`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Error {
+    kind: ErrorKind,
+    message: String,
+    detail: Option<String>,
+}
+
+impl Error {
+    pub fn failed(message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::Failed,
+            message: message.into(),
+            detail: None,
+        }
+    }
+
+    pub fn canceled(message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::AuthCanceled,
+            message: message.into(),
+            detail: None,
+        }
+    }
+
+    /// 툴팁에만 보일 원문을 단다 (빈 원문은 달지 않는다).
+    // Windows 백엔드는 원문을 따로 두지 않는다 (OS 문구가 이미 OS 언어다).
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        let detail = detail.into();
+        self.detail = (!detail.is_empty()).then_some(detail);
+        self
+    }
+
+    pub fn is_auth_canceled(&self) -> bool {
+        self.kind == ErrorKind::AuthCanceled
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn detail(&self) -> Option<&str> {
+        self.detail.as_deref()
+    }
+
+    /// 문구만 바꾸고 종류·원문은 그대로 둔다 (예: 앞에 한 일을 붙임).
+    pub fn map(mut self, f: impl FnOnce(&str) -> String) -> Self {
+        self.message = f(&self.message);
+        self
+    }
+}
+
+/// 백엔드 안쪽의 문구 오류(검증 이유 등)는 실패로 본다.
+impl From<String> for Error {
+    fn from(message: String) -> Self {
+        Self::failed(message)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl Deref for Error {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.message
+    }
+}
+
+impl PartialEq<str> for Error {
+    fn eq(&self, other: &str) -> bool {
+        self.message == other
+    }
+}
+
+impl PartialEq<&str> for Error {
+    fn eq(&self, other: &&str) -> bool {
+        self.message == *other
+    }
 }
 
 /// [`crate::model::RouteKey`] 의 OS 별 부분. Windows: 비어 있음, Linux: 메트릭과 테이블.
@@ -117,13 +213,20 @@ impl PersistentEntry {
 
     /// 확인 창 등에 쓰는 한 줄 요약.
     pub fn summary(&self) -> String {
-        format!(
-            "{}  →  {}  ·  메트릭 {}",
-            self.dest_text(),
-            self.gateway
-                .map_or_else(|| "On-link".to_owned(), |g| g.to_string()),
-            self.metric
-                .map_or_else(|| "기본값".to_owned(), |m| m.to_string())
+        let gateway = self
+            .gateway
+            .map_or_else(|| text::ON_LINK.to_owned(), |g| g.to_string());
+        let metric = self.metric.map_or_else(
+            || t("persistent.metric_default_inline").to_owned(),
+            |m| m.to_string(),
+        );
+        tf(
+            "confirm.profile_summary",
+            &[
+                ("target", &self.dest_text()),
+                ("gateway", &gateway),
+                ("metric", &metric),
+            ],
         )
     }
 }
@@ -211,12 +314,12 @@ pub fn spec_key_part(spec: &RouteSpec) -> KeyPart {
 // ---------------------------------------------------------------------------
 
 /// 활성 라우팅 테이블 전체(IPv4 + IPv6).
-pub fn list_routes() -> Result<Vec<Route>, String> {
+pub fn list_routes() -> Result<Vec<Route>, Error> {
     imp::list_routes()
 }
 
 /// 인터페이스 목록 (별칭, 메트릭, 주소 포함).
-pub fn list_interfaces() -> Result<Vec<Interface>, String> {
+pub fn list_interfaces() -> Result<Vec<Interface>, Error> {
     imp::list_interfaces()
 }
 
@@ -225,7 +328,7 @@ pub fn list_interfaces() -> Result<Vec<Interface>, String> {
 // ---------------------------------------------------------------------------
 
 /// 활성 라우팅 테이블에 라우트를 추가한다 (재부팅 시 사라짐).
-pub fn add_route(spec: &RouteSpec) -> Result<(), String> {
+pub fn add_route(spec: &RouteSpec) -> Result<(), Error> {
     imp::add_route(spec)
 }
 
@@ -235,12 +338,12 @@ pub fn add_route(spec: &RouteSpec) -> Result<(), String> {
 ///   키가 바뀌면 새 라우트를 추가한 뒤 성공했을 때만 기존 라우트를 지운다.
 /// - Linux (docs/LINUX.md 4절): 게이트웨이·장치만 바뀌면 `NLM_F_REPLACE`, 대상·메트릭이 바뀌면
 ///   "추가(EXCL) → 옛 라우트 정확히 삭제", 같은 대상·메트릭 라우트가 여럿이면 막는다.
-pub fn edit_route(old: &Route, spec: &RouteSpec) -> Result<(), String> {
+pub fn edit_route(old: &Route, spec: &RouteSpec) -> Result<(), Error> {
     imp::edit_route(old, spec)
 }
 
 /// 활성 라우팅 테이블에서 라우트를 삭제한다.
-pub fn delete_route(route: &Route) -> Result<(), String> {
+pub fn delete_route(route: &Route) -> Result<(), Error> {
     imp::delete_route(route)
 }
 
@@ -272,20 +375,20 @@ pub fn add_route_warning(state: &PersistentState, spec: &RouteSpec) -> Option<St
 // 영구 라우트 (`caps().persistent` 가 false 면 목록은 비어 있다)
 // ---------------------------------------------------------------------------
 
-pub fn persistent_list() -> Result<Vec<PersistentRoute>, String> {
+pub fn persistent_list() -> Result<Vec<PersistentRoute>, Error> {
     imp::persistent_list()
 }
 
 /// 영구 라우트를 저장한다. 같은 대상/마스크/게이트웨이 항목이 있으면 교체한다.
 /// Windows: 레지스트리에만 쓴다 (활성 라우트는 화면이 먼저 넣는다).
 /// Linux: 장치의 활성 NM 프로필에 저장하고 Reapply 한다. 활성 라우트는 NM 이 설치한다.
-pub fn persistent_add(spec: &RouteSpec) -> Result<(), String> {
+pub fn persistent_add(spec: &RouteSpec) -> Result<(), Error> {
     imp::persistent_add(spec)
 }
 
 /// 영구 라우트 항목을 지운다. Windows: 활성 테이블은 건드리지 않음.
 /// Linux: 레지스트리 모양의 항목(시험용)을 NM 프로필에서 지우고 Reapply 한다 (활성 라우트도 지워진다).
-pub fn persistent_delete(entry: &PersistentRoute) -> Result<(), String> {
+pub fn persistent_delete(entry: &PersistentRoute) -> Result<(), Error> {
     imp::persistent_delete(entry)
 }
 
@@ -295,7 +398,7 @@ pub fn persistent_delete(entry: &PersistentRoute) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 /// 영구 라우트 저장소를 읽는다 (Linux: NM D-Bus 를 여러 번 부른다. 작업 스레드에서 부를 것).
-pub fn load_persistent_state() -> Result<PersistentState, String> {
+pub fn load_persistent_state() -> Result<PersistentState, Error> {
     imp::load_persistent_state()
 }
 
@@ -315,12 +418,12 @@ pub fn entry_matches(entry: &PersistentEntry, route: &Route) -> bool {
 }
 
 /// 영구 항목들을 지운다. 묶음마다 한 번 저장하고 다시 적용한다 (Linux: 활성 라우트도 지워진다).
-pub fn persistent_remove(entries: &[PersistentEntry]) -> Result<(), String> {
+pub fn persistent_remove(entries: &[PersistentEntry]) -> Result<(), Error> {
     imp::persistent_remove(entries)
 }
 
 /// 영구 항목 `old` 를 `spec` 으로 바꾼다 (같은 프로필이면 한 번에, 장치가 바뀌면 새 프로필에 넣은 뒤 옛 항목을 지운다).
-pub fn persistent_replace(old: &PersistentEntry, spec: &RouteSpec) -> Result<(), String> {
+pub fn persistent_replace(old: &PersistentEntry, spec: &RouteSpec) -> Result<(), Error> {
     imp::persistent_replace(old, spec)
 }
 
@@ -335,6 +438,6 @@ pub fn is_elevated() -> bool {
 
 /// 관리자 권한으로 자기 자신을 다시 실행한다 (`EditMode::RelaunchElevated` 일 때만 부른다).
 /// 성공하면 호출자가 현재 프로세스를 종료해야 한다.
-pub fn relaunch_elevated() -> Result<(), String> {
+pub fn relaunch_elevated() -> Result<(), Error> {
     imp::relaunch_elevated()
 }

@@ -7,6 +7,9 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::i18n::{t, tf};
+use crate::platform::Error;
+
 /// 현재 프로세스가 관리자 권한(상승된 토큰)으로 실행 중인지.
 pub fn is_elevated() -> bool {
     unsafe {
@@ -31,8 +34,13 @@ pub fn is_elevated() -> bool {
 
 /// UAC 프롬프트를 띄워 자기 자신을 관리자 권한으로 다시 실행한다.
 /// 성공하면 호출자가 현재 프로세스를 종료해야 한다.
-pub fn relaunch_as_admin() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("실행 파일 경로 확인 실패: {e}"))?;
+pub fn relaunch_as_admin() -> Result<(), Error> {
+    let exe = std::env::current_exe().map_err(|e| {
+        Error::failed(tf(
+            "error.op_failed",
+            &[("op", t("op.find_exe")), ("reason", &e.to_string())],
+        ))
+    })?;
     let exe = HSTRING::from(exe.as_os_str());
     let result = unsafe {
         ShellExecuteW(
@@ -48,6 +56,6 @@ pub fn relaunch_as_admin() -> Result<(), String> {
     if result.0 as isize > 32 {
         Ok(())
     } else {
-        Err("관리자 권한으로 다시 시작하지 못했습니다 (UAC 취소 또는 거부).".to_owned())
+        Err(Error::failed(t("windows.relaunch_failed")))
     }
 }

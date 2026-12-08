@@ -11,5 +11,6 @@ fn main() {
         .set("CompanyName", "DHPLab Consulting")
         .set("LegalCopyright", "Copyright (c) 2026 DHPLab Consulting")
         .set("OriginalFilename", "RouteWorker.exe");
-    res.compile().expect("Windows 리소스 컴파일 실패");
+    res.compile()
+        .expect("could not compile the Windows resources");
 }

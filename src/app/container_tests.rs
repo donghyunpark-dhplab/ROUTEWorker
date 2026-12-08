@@ -160,7 +160,7 @@ fn ui_persistent_flow_on_nm_device() {
     assert!(
         platform::add_route_warning(&state, &v4)
             .unwrap()
-            .contains("NetworkManager 가 관리하는 장치")
+            .contains("NetworkManager 가 관리하는 인터페이스")
     );
     let check = platform::persistent_add_check(&state, &v4);
     assert_eq!(check.blocked, None);
@@ -194,12 +194,12 @@ fn ui_persistent_flow_on_nm_device() {
     // 영구 추가: 도우미 없이 NM 이 설치한다. 프로필과 커널 둘 다에 있다.
     assert_eq!(
         profiles_apply(None, None, &v4, true).unwrap(),
-        "라우트 198.51.100.0/24 추가됨 (영구 저장)"
+        "라우트 198.51.100.0/24 추가됨 (영구 라우트로 저장)"
     );
     let v6 = spec("2001:db8:40::", 64, None, oif, 7);
     assert_eq!(
         profiles_apply(None, None, &v6, true).unwrap(),
-        "라우트 2001:db8:40::/64 추가됨 (영구 저장)"
+        "라우트 2001:db8:40::/64 추가됨 (영구 라우트로 저장)"
     );
     wait_until("커널에 영구 라우트", || {
         d.kernel(false)
@@ -235,7 +235,7 @@ fn ui_persistent_flow_on_nm_device() {
     let v4b = spec("198.51.100.0", 24, Some("10.123.40.254"), oif, 34);
     assert_eq!(
         profiles_apply(Some(r4.clone()), Some(e4.clone()), &v4b, true).unwrap(),
-        "라우트 198.51.100.0/24 변경됨 (영구 저장)"
+        "라우트 198.51.100.0/24 변경됨 (영구 라우트로 저장)"
     );
     wait_until("메트릭 교체", || {
         let k = d.kernel(false);

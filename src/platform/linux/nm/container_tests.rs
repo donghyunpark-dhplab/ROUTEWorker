@@ -549,7 +549,7 @@ fn nm_nonroot_user() {
         "denied" => {
             let err = result.unwrap_err();
             assert!(
-                err.starts_with("영구 라우트 저장 실패: 권한이 없습니다"),
+                err.starts_with("영구 라우트 저장 실패 · 권한이 없습니다"),
                 "{err}"
             );
             assert_eq!(

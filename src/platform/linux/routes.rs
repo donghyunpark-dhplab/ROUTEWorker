@@ -7,7 +7,10 @@ use super::netlink::{
     PROTO_STATIC, TABLE_MAIN,
 };
 use super::{NextHop, RawRoute};
+use crate::i18n::{t, tf};
 use crate::model::{Interface, Route, RouteKind};
+use crate::platform::Error;
+use crate::text::linux as names;
 
 /// 어느 테이블을 읽을지.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,15 +21,23 @@ pub enum Tables {
     All,
 }
 
-fn open() -> Result<Netlink, String> {
-    Netlink::open().map_err(|e| format!("netlink 소켓을 열지 못했습니다: {e}"))
+/// "{작업} 실패 · {이유}" (`op` 는 작업 이름의 사전 키, 이유는 커널·소켓 오류의 원문).
+fn op_failed(op: &str, e: &std::io::Error) -> Error {
+    Error::failed(tf(
+        "error.op_failed",
+        &[("op", t(op)), ("reason", &e.to_string())],
+    ))
+}
+
+fn open() -> Result<Netlink, Error> {
+    Netlink::open().map_err(|e| op_failed("op.netlink_open", &e))
 }
 
 /// IPv4 + IPv6 라우트.
-pub fn list_routes(tables: Tables) -> Result<Vec<Route>, String> {
+pub fn list_routes(tables: Tables) -> Result<Vec<Route>, Error> {
     let routes = open()?
         .routes()
-        .map_err(|e| format!("라우팅 테이블 조회 실패: {e}"))?;
+        .map_err(|e| op_failed("op.read_routes", &e))?;
     Ok(routes
         .into_iter()
         .filter(|r| tables == Tables::All || r.table == TABLE_MAIN)
@@ -35,12 +46,14 @@ pub fn list_routes(tables: Tables) -> Result<Vec<Route>, String> {
 }
 
 /// 인터페이스 목록 (이름, 연결 상태, 주소). Linux 에는 인터페이스 메트릭이 없다.
-pub fn list_interfaces() -> Result<Vec<Interface>, String> {
+pub fn list_interfaces() -> Result<Vec<Interface>, Error> {
     let mut nl = open()?;
     let links = nl
         .links()
-        .map_err(|e| format!("인터페이스 조회 실패: {e}"))?;
-    let addrs = nl.addresses().map_err(|e| format!("주소 조회 실패: {e}"))?;
+        .map_err(|e| op_failed("op.read_interfaces", &e))?;
+    let addrs = nl
+        .addresses()
+        .map_err(|e| op_failed("op.read_addresses", &e))?;
     let mut out: Vec<Interface> = links
         .iter()
         .map(|l| Interface {
@@ -119,9 +132,9 @@ pub fn to_route(k: KernelRoute) -> Route {
 /// 테이블 이름 (`/etc/iproute2/rt_tables` 의 기본값).
 pub fn table_name(table: u32) -> String {
     match table {
-        netlink::TABLE_MAIN => "main".to_owned(),
-        netlink::TABLE_LOCAL => "local".to_owned(),
-        netlink::TABLE_DEFAULT => "default".to_owned(),
+        netlink::TABLE_MAIN => names::TABLE_MAIN.to_owned(),
+        netlink::TABLE_LOCAL => names::TABLE_LOCAL.to_owned(),
+        netlink::TABLE_DEFAULT => names::TABLE_DEFAULT.to_owned(),
         t => t.to_string(),
     }
 }

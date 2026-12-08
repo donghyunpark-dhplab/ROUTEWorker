@@ -2,10 +2,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod i18n;
 mod icons;
 mod model;
 mod platform;
 mod selection;
+mod settings;
+mod text;
 
 use eframe::egui;
 
@@ -21,7 +24,7 @@ fn main() -> eframe::Result {
         viewport: viewport
             .with_icon(
                 eframe::icon_data::from_png_bytes(app::APP_ICON_PNG)
-                    .expect("내장 아이콘 PNG가 올바르지 않음"),
+                    .expect("the embedded icon PNG is valid"),
             )
             .with_inner_size([1080.0, 640.0])
             .with_min_inner_size([760.0, 420.0]),
