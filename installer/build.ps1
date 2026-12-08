@@ -10,7 +10,8 @@
 #
 # Requires: Rust (MSVC toolchain) with cargo, Node.js, git; all looked up on PATH only. Nothing is installed.
 # Steps: checks (RUSTFLAGS unset, clean git tree, tools/check-public.mjs, third-party notices up to date)
-#        -> path hiding (--remap-path-prefix, /d1trimfile:) -> cargo build --release --locked -> zip
+#        -> path hiding (--remap-path-prefix, /d1trimfile:) and +crt-static -> cargo build --release --locked
+#        -> C runtime import check (installer\check-imports.ps1) -> zip
 #        -> user path check of the exe (fails and deletes the zip on any hit) -> SHA256SUMS.windows.
 # The environment variables the script sets are restored when it ends.
 [CmdletBinding()]
@@ -148,7 +149,10 @@ try {
         # The variable is split at spaces, so a folder with a space cannot be remapped this way.
         if ($p -match '\s') { throw "Folder path has a space and cannot be hidden with $rustflagsVar : $p" }
     }
-    $rustflags = ($remap.Keys | ForEach-Object { "--remap-path-prefix=$_=$($remap[$_])" }) -join ' '
+    # +crt-static: the C runtime goes into the exe, so it runs without the Visual C++ Redistributable.
+    # .cargo\config.toml sets it too; it is repeated here so that this variable cannot drop it.
+    $rustflags = (@('-C target-feature=+crt-static') +
+        ($remap.Keys | ForEach-Object { "--remap-path-prefix=$_=$($remap[$_])" })) -join ' '
     [Environment]::SetEnvironmentVariable($rustflagsVar, $rustflags, 'Process')
 
     # C code compiled by MSVC (no such Windows dependency now): trim the same folders and the profile
@@ -173,6 +177,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed (exit code $LASTEXITCODE)" }
     $exe = Join-Path $targetDir 'release\routeworker.exe'
     if (-not (Test-Path $exe)) { throw "Build output not found: $exe" }
+
+    # The exe must not import the C runtime DLLs (VCRUNTIME140.dll, MSVCP140.dll, api-ms-win-crt-*).
+    Write-Host '== installer\check-imports.ps1'
+    $ps = Join-Path $PSHOME 'powershell.exe'
+    Invoke-Native $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        (Join-Path $PSScriptRoot 'check-imports.ps1'), '-Path', $exe)
+    if ($LASTEXITCODE -ne 0) { throw "check-imports.ps1 failed (exit code $LASTEXITCODE): the exe needs the C runtime DLLs." }
 
     # --- 4. Files of the zip (name in the zip -> file). The notices were checked in step 1. ---
     $shipped = [ordered]@{
