@@ -71,10 +71,13 @@ const PROFILE_GROUP_GAP: f32 = 12.0;
 /// 검색 칸의 폭.
 const SEARCH_W: f32 = 220.0;
 
-/// 값에 끝이 없는 열의 위 끝 (RULES LOG-2, SPC-1, FRM-7 U-31): 처음 폭은 보이는 행의 값으로 정하되 이보다
-/// 넓히지 않고, 넘는 값은 "…" 로 줄이고 툴팁으로 다 보인다. 주소는 이만한 글자 수의 고정폭 폭이다.
-const DEST_UPPER_SAMPLE: &str = "fe80::ffff:ffff:ffff:ffff/128";
-const GATEWAY_UPPER_SAMPLE: &str = "fe80::ffff:ffff:ffff:ffff";
+/// 목적지·게이트웨이 열은 값 범위가 정해진 열이다 (U-27): 목적지는 IPv6 전체 주소에 접두사를 붙인 최대 43자
+/// (`xxxx:…:xxxx/128`), 게이트웨이는 IPv6 최대 39자다. 처음 폭은 보이는 행의 값으로 정하되 이 글자 수의 고정폭
+/// 폭('0' 폭 × 글자 수)을 넘지 않는다. 값이 이 범위를 넘는 일이 없어 "…" 로 줄이지 않는다.
+const DEST_MAX_CHARS: usize = 43;
+const GATEWAY_MAX_CHARS: usize = 39;
+/// 값에 끝이 없는 열(인터페이스 이름, Linux 유형, NM 테이블·속성)의 위 끝 (RULES LOG-2, SPC-1, FRM-7 U-31):
+/// 처음 폭은 보이는 행의 값으로 정하되 이보다 넓히지 않고, 넘는 값은 "…" 로 줄이고 툴팁으로 다 보인다.
 /// 인터페이스 이름, Linux 유형, NM 테이블·속성 열의 위 끝 (0.3.0 의 처음 폭).
 const INTERFACE_UPPER: f32 = 200.0;
 const LINUX_TYPE_UPPER: f32 = 200.0;
@@ -86,7 +89,7 @@ enum Tab {
     Persistent,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FamilyFilter {
     All,
     V4,
@@ -372,7 +375,7 @@ fn lang_setting_name(setting: LangSetting) -> &'static str {
     }
 }
 
-/// 실패의 아이콘과 색: 인증 취소는 안내(경고 아이콘·경고 글자색), 그 밖에는 오류(오류 아이콘·오류 글자색).
+/// 실패의 아이콘과 색: 인증 취소는 안내(경고 아이콘·경고 글자색), 그 밖에는 오류(오류 아이콘·오류 글자색). 오류 아이콘은 크레이트 토스트가 오류에 쓰는 것(circle-alert)과 같다.
 /// 종류로 가린다(문구의 글자로 가리지 않는다). 색은 시리즈 공통 값(`worker_ui::theme`)이다.
 fn error_look(ui: &egui::Ui, e: &Error) -> (char, egui::Color32) {
     use worker_ui::icons::IconGlyph as _;
@@ -380,7 +383,7 @@ fn error_look(ui: &egui::Ui, e: &Error) -> (char, egui::Color32) {
     if e.is_auth_canceled() {
         (UiIcon::TriangleAlert.glyph(), pal.warn_text)
     } else {
-        (Icon::CircleX.char(), pal.error_text)
+        (UiIcon::CircleAlert.glyph(), pal.error_text)
     }
 }
 
@@ -1277,21 +1280,41 @@ impl App {
             filters.extend([FilterGroup::Tables, FilterGroup::LinkLocal]);
         }
         let shown = self.tab == Tab::Active;
-        let filter_rows = ui.scope(|ui| {
-            // 영구 탭: 필터는 쓰지 않지만 자리는 그대로 둔다 (그리지 않고 누를 수도 없다).
-            if !shown {
-                ui.set_invisible();
-            }
-            toolbar(
-                ui,
-                "routeworker_filters",
-                &seps(filters.len()),
-                &[],
-                |ui, _, i| self.filter_group(ui, filters[i], &mut drawn),
-            )
-            .len()
-        });
-        drawn.filter_rows = filter_rows.inner;
+        drawn.filter_top = ui.cursor().top();
+        let slot_id = ui.make_persistent_id("routeworker_filter_slot");
+        if shown {
+            let filter_rows = ui.scope(|ui| {
+                toolbar(
+                    ui,
+                    "routeworker_filters",
+                    &seps(filters.len()),
+                    &[],
+                    |ui, _, i| self.filter_group(ui, filters[i], &mut drawn),
+                )
+                .len()
+            });
+            drawn.filter_rows = filter_rows.inner;
+            // 영구 보기에서 이 자리에 안내문을 둘 때 같은 높이를 잡도록 기억한다.
+            ui.data_mut(|d| {
+                d.insert_temp(
+                    slot_id,
+                    (filter_rows.response.rect.height(), filter_rows.inner),
+                );
+            });
+        } else {
+            // 영구 보기: 필터는 쓰지 않으므로 그 자리(필터 줄)에 이 보기의 안내문을 둔다 (U-30: 도구 줄은 같은
+            // 자리에서 시작한다). 안내문이 좁은 폭에서 더 높아지면 그만큼 아래가 내려간다.
+            let (height, rows) = ui
+                .data(|d| d.get_temp::<(f32, usize)>(slot_id))
+                .unwrap_or((0.0, 0));
+            drawn.filter_rows = rows;
+            ui.scope(|ui| {
+                ui.set_min_height(height);
+                ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(self.persistent_intro()).weak()).wrap());
+                });
+            });
+        }
         ui.add_space(4.0);
 
         if !self.elevated {
@@ -1469,6 +1492,14 @@ impl App {
         if r.clicked() {
             self.confirm = Some(Confirm::DeleteRoutes(selected));
         }
+    }
+
+    /// 영구 보기의 안내문 (Windows 레지스트리, Linux NetworkManager).
+    fn persistent_intro(&self) -> &'static str {
+        t(match self.caps.persistent_mode {
+            PersistentMode::Registry => "persistent.registry_intro",
+            PersistentMode::Profiles => "persistent.nm_intro",
+        })
     }
 
     /// 도구 줄 둘째 줄(필터)의 묶음 하나.
@@ -1781,11 +1812,18 @@ impl App {
         let interface =
             shown_value_width(ui, rows.iter().map(|r| &r.interface), body.clone(), None);
         let mut values = vec![
-            ValueWidth::shown(dest, Some(value_width(ui, DEST_UPPER_SAMPLE, mono.clone()))),
+            ValueWidth::shown(
+                dest,
+                Some(value_width(ui, &"0".repeat(DEST_MAX_CHARS), mono.clone())),
+            ),
             ValueWidth::bounded(value_width(ui, "255.255.255.255", mono.clone())),
             ValueWidth::shown(
                 gateway_mono.max(gateway_body),
-                Some(value_width(ui, GATEWAY_UPPER_SAMPLE, mono.clone())),
+                Some(value_width(
+                    ui,
+                    &"0".repeat(GATEWAY_MAX_CHARS),
+                    mono.clone(),
+                )),
             ),
             ValueWidth::shown(interface, Some(INTERFACE_UPPER)),
             ValueWidth::bounded(value_width(ui, &u32::MAX.to_string(), body.clone())),
@@ -1821,139 +1859,142 @@ impl App {
         let modifiers = ui.input(|i| i.modifiers);
         let selection = RowSelection::of(ui);
 
-        ui.scope(|ui| {
-            // 행 클릭이 라벨의 텍스트 선택에 가로채이지 않게 한다.
-            ui.style_mut().interaction.selectable_labels = false;
-            let table = table_builder(ui, "routeworker_active", &cols).sense(egui::Sense::click());
-            table
-                .header(ROW_HEIGHT + 2.0, |mut header| {
-                    for i in 0..cols.len() {
-                        header.col(|ui| {
-                            let r = cols.heads.cell(ui, i, Align::Min, &mut order);
-                            drawn.headings.push(r.rect);
-                        });
-                    }
-                })
-                .body(|mut body| {
-                    let painter = body.ui_mut().painter().clone();
-                    body.rows(ROW_HEIGHT, rows.len(), |mut row| {
-                        let ri = row.index();
-                        let index = visible[ri];
-                        let r = &self.routes[index];
-                        let cells = &rows[ri];
-                        let notes = &self.notes[index];
-                        let key = &keys[ri];
-                        let selected = self.selected.contains(key);
-                        if selected {
-                            row.set_hovered(false);
+        table_hscroll(ui, "routeworker_active", &cols, |ui| {
+            ui.scope(|ui| {
+                // 행 클릭이 라벨의 텍스트 선택에 가로채이지 않게 한다.
+                ui.style_mut().interaction.selectable_labels = false;
+                let table =
+                    table_builder(ui, "routeworker_active", &cols).sense(egui::Sense::click());
+                table
+                    .header(ROW_HEIGHT + 2.0, |mut header| {
+                        for i in 0..cols.len() {
+                            header.col(|ui| {
+                                let r = cols.heads.cell(ui, i, Align::Min, &mut order);
+                                drawn.headings.push(r.rect);
+                            });
                         }
-                        // 연결이 끊긴 인터페이스의 라우트는 행 전체를 흐리게 표시한다.
-                        let cell = |value: &str, monospace: bool| {
-                            let mut value = RichText::new(value);
-                            if monospace {
-                                value = value.monospace();
+                    })
+                    .body(|mut body| {
+                        let painter = body.ui_mut().painter().clone();
+                        body.rows(ROW_HEIGHT, rows.len(), |mut row| {
+                            let ri = row.index();
+                            let index = visible[ri];
+                            let r = &self.routes[index];
+                            let cells = &rows[ri];
+                            let notes = &self.notes[index];
+                            let key = &keys[ri];
+                            let selected = self.selected.contains(key);
+                            if selected {
+                                row.set_hovered(false);
                             }
-                            if !cells.connected {
-                                value = value.weak();
-                            }
-                            value
-                        };
-                        let sel = selected.then_some((&painter, selection));
-                        let paint = |ui: &egui::Ui, first: bool| {
-                            if let Some((painter, selection)) = sel {
-                                paint_cell_selection(painter, ui, first, selection);
-                            }
-                        };
-                        row.col(|ui| {
-                            paint(ui, true);
-                            let r = unbroken_value(ui, cell(&cells.dest, true));
-                            drawn.values[0].push(r.rect);
-                        });
-                        row.col(|ui| {
-                            paint(ui, false);
-                            drawn.values[1].push(ui.label(cell(&cells.mask, true)).rect);
-                        });
-                        row.col(|ui| {
-                            paint(ui, false);
-                            let r = match &cells.gateway {
-                                GatewayCell::Address(a) => unbroken_value(ui, cell(a, true)),
-                                GatewayCell::Multipath { text, hops } => {
-                                    unbroken_value(ui, cell(text, false)).on_hover_text(hops)
+                            // 연결이 끊긴 인터페이스의 라우트는 행 전체를 흐리게 표시한다.
+                            let cell = |value: &str, monospace: bool| {
+                                let mut value = RichText::new(value);
+                                if monospace {
+                                    value = value.monospace();
                                 }
-                                // nexthop 객체 번호는 `ip route` 의 원문 표기다 (LOG-4).
-                                GatewayCell::Nhid(id) => unbroken_value(ui, cell(id, true))
-                                    .on_hover_text(t("table.ip_route_note")),
-                                GatewayCell::Empty => ui.label(cell(text::EMPTY, false)),
-                                // 게이트웨이를 거치지 않는 라우트. 링크 연결 상태와는 무관하다 (용어 툴팁, FRM-6).
-                                GatewayCell::OnLink => {
-                                    term_label(ui, text::ON_LINK, Some(t("table.on_link_tip")))
+                                if !cells.connected {
+                                    value = value.weak();
+                                }
+                                value
+                            };
+                            let sel = selected.then_some((&painter, selection));
+                            let paint = |ui: &egui::Ui, first: bool| {
+                                if let Some((painter, selection)) = sel {
+                                    paint_cell_selection(painter, ui, first, selection);
                                 }
                             };
-                            drawn.values[2].push(r.rect);
-                        });
-                        row.col(|ui| {
-                            paint(ui, false);
-                            let r = unbroken_value(ui, cell(&cells.interface, false));
-                            drawn.values[3].push(r.rect);
-                        });
-                        row.col(|ui| {
-                            paint(ui, false);
-                            let r = ui.label(cell(&cells.metric, false));
-                            drawn.values[4].push(r.rect);
-                            if let Some(tip) = &cells.metric_tip {
-                                r.on_hover_text(tip);
-                            }
-                        });
-                        row.col(|ui| {
-                            paint(ui, false);
-                            let r = unbroken_value(ui, cell(&cells.kind, false));
-                            drawn.values[5].push(r.rect);
-                            if cells.kind_is_raw {
-                                // 커널 종류·테이블 이름은 `ip route` 의 원문 표기다 (LOG-4).
-                                r.on_hover_text(t("table.ip_route_note"));
-                            }
-                        });
-                        if cols.len() > 6 {
+                            row.col(|ui| {
+                                paint(ui, true);
+                                let r = unbroken_value(ui, cell(&cells.dest, true));
+                                drawn.values[0].push(r.rect);
+                            });
                             row.col(|ui| {
                                 paint(ui, false);
-                                if cells.persistent {
-                                    // 상태가 아니라 값이므로 상태색을 쓰지 않는다 (COL-1).
-                                    let job = icon_label(
-                                        ui,
-                                        Icon::Check,
-                                        ICON_SMALL,
-                                        t("table.persistent_yes"),
-                                    );
-                                    drawn.values[6].push(ui.label(job).rect);
+                                drawn.values[1].push(ui.label(cell(&cells.mask, true)).rect);
+                            });
+                            row.col(|ui| {
+                                paint(ui, false);
+                                let r = match &cells.gateway {
+                                    GatewayCell::Address(a) => unbroken_value(ui, cell(a, true)),
+                                    GatewayCell::Multipath { text, hops } => {
+                                        unbroken_value(ui, cell(text, false)).on_hover_text(hops)
+                                    }
+                                    // nexthop 객체 번호는 `ip route` 의 원문 표기다 (LOG-4).
+                                    GatewayCell::Nhid(id) => unbroken_value(ui, cell(id, true))
+                                        .on_hover_text(t("table.ip_route_note")),
+                                    GatewayCell::Empty => ui.label(cell(text::EMPTY, false)),
+                                    // 게이트웨이를 거치지 않는 라우트. 링크 연결 상태와는 무관하다 (용어 툴팁, FRM-6).
+                                    GatewayCell::OnLink => {
+                                        term_label(ui, text::ON_LINK, Some(t("table.on_link_tip")))
+                                    }
+                                };
+                                drawn.values[2].push(r.rect);
+                            });
+                            row.col(|ui| {
+                                paint(ui, false);
+                                let r = unbroken_value(ui, cell(&cells.interface, false));
+                                drawn.values[3].push(r.rect);
+                            });
+                            row.col(|ui| {
+                                paint(ui, false);
+                                let r = ui.label(cell(&cells.metric, false));
+                                drawn.values[4].push(r.rect);
+                                if let Some(tip) = &cells.metric_tip {
+                                    r.on_hover_text(tip);
                                 }
                             });
-                        }
-
-                        let response = row.response();
-                        if response.clicked() {
-                            action = Some(RowAction::Click {
-                                key: key.clone(),
-                                ctrl: modifiers.command,
-                                shift: modifiers.shift,
+                            row.col(|ui| {
+                                paint(ui, false);
+                                let r = unbroken_value(ui, cell(&cells.kind, false));
+                                drawn.values[5].push(r.rect);
+                                if cells.kind_is_raw {
+                                    // 커널 종류·테이블 이름은 `ip route` 의 원문 표기다 (LOG-4).
+                                    r.on_hover_text(t("table.ip_route_note"));
+                                }
                             });
-                        }
-                        if response.secondary_clicked() {
-                            action = Some(RowAction::ContextClick(key.clone()));
-                        }
-                        if response.double_clicked()
-                            && elevated
-                            && !modifiers.any()
-                            && notes.no_edit.is_none()
-                        {
-                            action = Some(RowAction::Edit(r.clone()));
-                        }
-                        response.context_menu(|ui| {
-                            if let Some(a) = self.row_menu(ui, r, key, notes, elevated, hint) {
-                                action = Some(a);
+                            if cols.len() > 6 {
+                                row.col(|ui| {
+                                    paint(ui, false);
+                                    if cells.persistent {
+                                        // 상태가 아니라 값이므로 상태색을 쓰지 않는다 (COL-1).
+                                        let job = icon_label(
+                                            ui,
+                                            Icon::Check,
+                                            ICON_SMALL,
+                                            t("table.persistent_yes"),
+                                        );
+                                        drawn.values[6].push(ui.label(job).rect);
+                                    }
+                                });
                             }
+
+                            let response = row.response();
+                            if response.clicked() {
+                                action = Some(RowAction::Click {
+                                    key: key.clone(),
+                                    ctrl: modifiers.command,
+                                    shift: modifiers.shift,
+                                });
+                            }
+                            if response.secondary_clicked() {
+                                action = Some(RowAction::ContextClick(key.clone()));
+                            }
+                            if response.double_clicked()
+                                && elevated
+                                && !modifiers.any()
+                                && notes.no_edit.is_none()
+                            {
+                                action = Some(RowAction::Edit(r.clone()));
+                            }
+                            response.context_menu(|ui| {
+                                if let Some(a) = self.row_menu(ui, r, key, notes, elevated, hint) {
+                                    action = Some(a);
+                                }
+                            });
                         });
                     });
-                });
+            });
         });
 
         if order != self.sort_order() {
@@ -2055,8 +2096,6 @@ impl App {
         if self.caps.persistent_mode == PersistentMode::Profiles {
             return self.profiles_table(ui);
         }
-        ui.weak(t("persistent.registry_intro"));
-        ui.add_space(6.0);
         if self.persistent.is_empty() {
             ui.label(t("persistent.registry_empty"));
             return DrawnTable::default();
@@ -2104,46 +2143,48 @@ impl App {
         let elevated = self.can_edit();
         let hint = self.no_edit_hint();
         let mut order = SortOrder::new(usize::MAX, true);
-        ui.scope(|ui| {
-            table_builder(ui, "routeworker_registry", &cols)
-                .header(ROW_HEIGHT + 2.0, |mut header| {
-                    for i in 0..cols.len() {
-                        header.col(|ui| {
-                            let r = cols.heads.cell(ui, i, Align::Min, &mut order);
-                            drawn.headings.push(r.rect);
-                        });
-                    }
-                })
-                .body(|body| {
-                    body.rows(ROW_HEIGHT, self.persistent.len(), |mut row| {
-                        let p = &self.persistent[row.index()];
-                        let active = self.routes.iter().any(|r| {
-                            r.dest == IpAddr::V4(p.dest)
-                                && model::prefix_to_mask_v4(r.prefix_len) == p.mask
-                                && r.next_hop == IpAddr::V4(p.gateway)
-                        });
-                        let mono = |s: String| RichText::new(s).monospace();
-                        let texts = [
-                            mono(p.dest.to_string()),
-                            mono(p.mask.to_string()),
-                            mono(p.gateway.to_string()),
-                            RichText::new(if p.metric < 0 {
-                                t("persistent.metric_default").to_owned()
-                            } else {
-                                p.metric.to_string()
-                            }),
-                            RichText::new(state_text(active)),
-                        ];
-                        for (i, value) in texts.into_iter().enumerate() {
-                            row.col(|ui| drawn.values[i].push(ui.label(value).rect));
+        table_hscroll(ui, "routeworker_registry", &cols, |ui| {
+            ui.scope(|ui| {
+                table_builder(ui, "routeworker_registry", &cols)
+                    .header(ROW_HEIGHT + 2.0, |mut header| {
+                        for i in 0..cols.len() {
+                            header.col(|ui| {
+                                let r = cols.heads.cell(ui, i, Align::Min, &mut order);
+                                drawn.headings.push(r.rect);
+                            });
                         }
-                        row.col(|ui| {
-                            if delete_button(ui, elevated, None, hint) {
-                                delete = Some(p.clone());
+                    })
+                    .body(|body| {
+                        body.rows(ROW_HEIGHT, self.persistent.len(), |mut row| {
+                            let p = &self.persistent[row.index()];
+                            let active = self.routes.iter().any(|r| {
+                                r.dest == IpAddr::V4(p.dest)
+                                    && model::prefix_to_mask_v4(r.prefix_len) == p.mask
+                                    && r.next_hop == IpAddr::V4(p.gateway)
+                            });
+                            let mono = |s: String| RichText::new(s).monospace();
+                            let texts = [
+                                mono(p.dest.to_string()),
+                                mono(p.mask.to_string()),
+                                mono(p.gateway.to_string()),
+                                RichText::new(if p.metric < 0 {
+                                    t("persistent.metric_default").to_owned()
+                                } else {
+                                    p.metric.to_string()
+                                }),
+                                RichText::new(state_text(active)),
+                            ];
+                            for (i, value) in texts.into_iter().enumerate() {
+                                row.col(|ui| drawn.values[i].push(ui.label(value).rect));
                             }
+                            row.col(|ui| {
+                                if delete_button(ui, elevated, None, hint) {
+                                    delete = Some(p.clone());
+                                }
+                            });
                         });
                     });
-                });
+            });
         });
 
         if let Some(p) = delete {
@@ -2155,7 +2196,6 @@ impl App {
     /// 프로필 방식(Linux NM)의 영구 탭: NM 연결 프로필별로 묶어, 머리(이름과 이름표·값 격자, FRM-7)와 표를 보인다.
     /// 표는 모든 프로필이 같은 열 폭을 써서 열이 위아래로 맞는다.
     fn profiles_table(&mut self, ui: &mut egui::Ui) -> DrawnTable {
-        ui.weak(t("persistent.nm_intro"));
         if let Some(error) = &self.pstate_error {
             error_label(ui, &Error::failed(error.clone()));
         }
@@ -2201,11 +2241,15 @@ impl App {
                     mono.clone(),
                     None,
                 ),
-                Some(value_width(ui, DEST_UPPER_SAMPLE, mono.clone())),
+                Some(value_width(ui, &"0".repeat(DEST_MAX_CHARS), mono.clone())),
             ),
             ValueWidth::shown(
                 gateway_mono.max(gateway_body),
-                Some(value_width(ui, GATEWAY_UPPER_SAMPLE, mono.clone())),
+                Some(value_width(
+                    ui,
+                    &"0".repeat(GATEWAY_MAX_CHARS),
+                    mono.clone(),
+                )),
             ),
             ValueWidth::bounded(metric_width(ui)),
             ValueWidth::shown(attrs, Some(NM_ATTRS_UPPER)),
@@ -2246,83 +2290,89 @@ impl App {
                         warning_label(ui, note);
                     }
                     ui.add_space(2.0);
-                    ui.push_id(("nm_profile", gi), |ui| {
-                        table_builder(ui, "routeworker_profile", &cols)
-                            .vscroll(false)
-                            .header(ROW_HEIGHT + 2.0, |mut header| {
-                                for i in 0..cols.len() {
-                                    header.col(|ui| {
-                                        let r = cols.heads.cell(ui, i, Align::Min, &mut order);
-                                        if gi == 0 {
-                                            drawn.headings.push(r.rect);
-                                        }
-                                    });
-                                }
-                            })
-                            .body(|body| {
-                                body.rows(ROW_HEIGHT, group.entries.len(), |mut row| {
-                                    let e = &group.entries[row.index()];
-                                    let active =
-                                        self.routes.iter().any(|r| platform::entry_matches(e, r));
-                                    let mut push = |i: usize, rect: Rect| {
-                                        if gi == 0 {
-                                            drawn.values[i].push(rect);
-                                        }
-                                    };
-                                    row.col(|ui| {
-                                        let r = unbroken_value(
-                                            ui,
-                                            RichText::new(e.dest_text()).monospace(),
-                                        );
-                                        push(0, r.rect);
-                                    });
-                                    row.col(|ui| {
-                                        let r = match e.gateway {
-                                            Some(gw) => unbroken_value(
+                    table_hscroll(ui, "routeworker_profile", &cols, |ui| {
+                        ui.push_id(("nm_profile", gi), |ui| {
+                            table_builder(ui, "routeworker_profile", &cols)
+                                .vscroll(false)
+                                .header(ROW_HEIGHT + 2.0, |mut header| {
+                                    for i in 0..cols.len() {
+                                        header.col(|ui| {
+                                            let r = cols.heads.cell(ui, i, Align::Min, &mut order);
+                                            if gi == 0 {
+                                                drawn.headings.push(r.rect);
+                                            }
+                                        });
+                                    }
+                                })
+                                .body(|body| {
+                                    body.rows(ROW_HEIGHT, group.entries.len(), |mut row| {
+                                        let e = &group.entries[row.index()];
+                                        let active = self
+                                            .routes
+                                            .iter()
+                                            .any(|r| platform::entry_matches(e, r));
+                                        let mut push = |i: usize, rect: Rect| {
+                                            if gi == 0 {
+                                                drawn.values[i].push(rect);
+                                            }
+                                        };
+                                        row.col(|ui| {
+                                            let r = unbroken_value(
                                                 ui,
-                                                RichText::new(gw.to_string()).monospace(),
-                                            ),
-                                            None => term_label(
-                                                ui,
-                                                text::ON_LINK,
-                                                Some(t("table.on_link_tip")),
-                                            ),
-                                        };
-                                        push(1, r.rect);
-                                    });
-                                    row.col(|ui| {
-                                        let r = match e.metric {
-                                            Some(m) => ui.label(m.to_string()),
-                                            None => ui
-                                                .label(t("persistent.metric_default"))
-                                                .on_hover_text(t("persistent.metric_default_tip")),
-                                        };
-                                        push(2, r.rect);
-                                    });
-                                    row.col(|ui| {
-                                        let attrs = entry_attrs(e);
-                                        let r = if attrs.is_empty() {
-                                            ui.label(text::EMPTY)
-                                        } else if e.attrs.is_empty() {
-                                            unbroken_value(ui, attrs)
-                                        } else {
-                                            // 속성 이름=값은 NetworkManager 의 원문 표기다 (LOG-4).
-                                            unbroken_value(ui, attrs)
-                                                .on_hover_text(t("persistent.nm_attrs_note"))
-                                        };
-                                        push(3, r.rect);
-                                    });
-                                    row.col(|ui| {
-                                        push(4, ui.label(state_text(active)).rect);
-                                    });
-                                    row.col(|ui| {
-                                        let locked = group.locked.as_deref();
-                                        if delete_button(ui, can_edit, locked, hint) {
-                                            delete = Some(e.clone());
-                                        }
+                                                RichText::new(e.dest_text()).monospace(),
+                                            );
+                                            push(0, r.rect);
+                                        });
+                                        row.col(|ui| {
+                                            let r = match e.gateway {
+                                                Some(gw) => unbroken_value(
+                                                    ui,
+                                                    RichText::new(gw.to_string()).monospace(),
+                                                ),
+                                                None => term_label(
+                                                    ui,
+                                                    text::ON_LINK,
+                                                    Some(t("table.on_link_tip")),
+                                                ),
+                                            };
+                                            push(1, r.rect);
+                                        });
+                                        row.col(|ui| {
+                                            let r = match e.metric {
+                                                Some(m) => ui.label(m.to_string()),
+                                                None => ui
+                                                    .label(t("persistent.metric_default"))
+                                                    .on_hover_text(t(
+                                                        "persistent.metric_default_tip",
+                                                    )),
+                                            };
+                                            push(2, r.rect);
+                                        });
+                                        row.col(|ui| {
+                                            let attrs = entry_attrs(e);
+                                            let r = if attrs.is_empty() {
+                                                ui.label(text::EMPTY)
+                                            } else if e.attrs.is_empty() {
+                                                unbroken_value(ui, attrs)
+                                            } else {
+                                                // 속성 이름=값은 NetworkManager 의 원문 표기다 (LOG-4).
+                                                unbroken_value(ui, attrs)
+                                                    .on_hover_text(t("persistent.nm_attrs_note"))
+                                            };
+                                            push(3, r.rect);
+                                        });
+                                        row.col(|ui| {
+                                            push(4, ui.label(state_text(active)).rect);
+                                        });
+                                        row.col(|ui| {
+                                            let locked = group.locked.as_deref();
+                                            if delete_button(ui, can_edit, locked, hint) {
+                                                delete = Some(e.clone());
+                                            }
+                                        });
                                     });
                                 });
-                            });
+                        });
                     });
                 }
             });
@@ -2367,16 +2417,23 @@ impl App {
         let buttons =
             DialogButtons::new(primary, t("common.btn_cancel")).blocked(blocked.as_deref());
         let mut open = true;
+        let mut content = Rect::NOTHING;
         let shown = Dialog::new("routeworker_route_form", title, FORM_W).show(
             ctx,
             &mut open,
             &buttons,
-            |ui| self.form_body(ui, &mut form, &built, check.as_ref(), busy.as_deref()),
+            |ui| {
+                self.form_body(ui, &mut form, &built, check.as_ref(), busy.as_deref());
+                content = ui.min_rect();
+            },
         );
         let drawn = shown.as_ref().map(|s| DialogDrawn {
             window: s.window,
             primary: s.primary,
             cancel: s.cancel,
+            body: s.body,
+            scrolls: s.scrolls,
+            content,
         });
         match shown.and_then(|s| s.answer) {
             // 닫아도 이미 시작한 변경은 끝까지 가고, 결과는 상태 표시줄에 보인다.
@@ -2448,6 +2505,8 @@ impl App {
         }
         if self.caps.persistent {
             grid.row(ui, labels[5], None, None, |ui| {
+                // 칸의 폭을 넘지 않게 글자를 줄 바꿈한다 (창 폭은 고정이다).
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 ui.checkbox(
                     &mut form.persistent,
                     t(match self.caps.persistent_mode {
@@ -2531,6 +2590,7 @@ impl App {
         let buttons =
             DialogButtons::new(t("common.btn_delete"), t("common.btn_cancel")).blocked(blocked);
         let mut open = true;
+        let mut content = Rect::NOTHING;
         let shown = Dialog::new("routeworker_confirm", &title, CONFIRM_W).show_with_header(
             ctx,
             &mut open,
@@ -2538,13 +2598,19 @@ impl App {
             |ui, body| {
                 self.confirm_question(ui, &confirm);
                 ui.add_space(DIALOG_GROUP_GAP);
-                body.show(ui, |ui| self.confirm_body(ui, &confirm));
+                body.show(ui, |ui| {
+                    self.confirm_body(ui, &confirm);
+                    content = ui.min_rect();
+                });
             },
         );
         let drawn = shown.as_ref().map(|s| DialogDrawn {
             window: s.window,
             primary: s.primary,
             cancel: s.cancel,
+            body: s.body,
+            scrolls: s.scrolls,
+            content,
         });
         match shown.and_then(|s| s.answer) {
             Some(Answer::Primary) => {
@@ -2669,7 +2735,7 @@ impl App {
     /// 정보 창 (`Dialog::show_plain`: 버튼 줄 없음, 제목 줄의 닫기와 Esc 로 닫음). 제목 줄이 앱 이름을 말하므로
     /// 본문에서 되풀이하지 않는다 (TXT-2). 이름표·값은 격자로 보인다 (FRM-7). 가로선은 쓰지 않는다 (SPC-3).
     /// 창의 자리를 돌려준다 (화면 시험: 작은 앱 창 안에 드는지, WIN-1·SPC-2).
-    fn about_dialog(&mut self, ctx: &egui::Context) -> Option<Rect> {
+    fn about_dialog(&mut self, ctx: &egui::Context) -> Option<DialogDrawn> {
         if !self.about_open {
             return None;
         }
@@ -2685,6 +2751,7 @@ impl App {
         let title = tf("about.title", &[("app", text::APP_NAME)]);
         let mut open = true;
         let mut open_failed: Option<Error> = None;
+        let mut content = Rect::NOTHING;
         // 앱 창이 작으면 본문만 스크롤하고 창은 앱 창 가장자리에서 12 떨어진다 (크레이트 `Dialog`).
         let shown =
             Dialog::new("routeworker_about", &title, ABOUT_W).show_plain(ctx, &mut open, |ui| {
@@ -2721,7 +2788,7 @@ impl App {
                 grid.text_row(ui, names[1], text::COPYRIGHT);
                 // 서드파티 라이선스 고지 (용어: GLOSSARY G-33). 파일이 없으면 버튼을 끄고 까닭을 툴팁으로 보인다.
                 grid.row(ui, names[2], |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(NOTICES_FILE).strong());
                         let notices = notices_path();
                         let resp = ui
@@ -2750,6 +2817,7 @@ impl App {
                     ui.hyperlink_to(text::WEBSITE_LABEL, WEBSITE_URL);
                     ui.hyperlink_to(t("about.repository"), REPO_URL);
                 });
+                content = ui.min_rect();
             });
         if let Some(e) = open_failed {
             self.status = Some(Err(e));
@@ -2757,18 +2825,19 @@ impl App {
         if !open {
             self.about_open = false;
         }
-        shown.map(|s| s.window)
+        shown.map(|s| plain_drawn(&s, content))
     }
 
     /// 설정 창 (SockWorker 설정 창과 같은 방식, `Dialog::show_plain`): 화면 언어. 고르면 바로 바뀌고 설정 파일에
     /// 남는다.
-    fn settings_dialog(&mut self, ctx: &egui::Context) -> Option<Rect> {
+    fn settings_dialog(&mut self, ctx: &egui::Context) -> Option<DialogDrawn> {
         if !self.settings_open {
             return None;
         }
         let before = self.settings.lang;
         let mut open = true;
         let mut lang = self.settings.lang;
+        let mut content = Rect::NOTHING;
         let shown = Dialog::new("routeworker_settings", t("settings.title"), SETTINGS_W)
             .show_plain(ctx, &mut open, |ui| {
                 let labels = [t("settings.lang")];
@@ -2786,6 +2855,7 @@ impl App {
                             }
                         });
                 });
+                content = ui.min_rect();
             });
         self.settings.lang = lang;
         if self.settings.lang != before {
@@ -2794,7 +2864,7 @@ impl App {
         if !open {
             self.settings_open = false;
         }
-        shown.map(|s| s.window)
+        shown.map(|s| plain_drawn(&s, content))
     }
 }
 
@@ -2919,6 +2989,8 @@ struct ToolbarDrawn {
     /// 첫 줄과 필터 줄이 쓴 줄 수.
     bar_rows: usize,
     filter_rows: usize,
+    /// 필터 줄 자리가 시작하는 y (영구 보기에서는 안내문이 그 자리에 선다).
+    filter_top: f32,
 }
 
 /// 대화 창의 자리와 버튼 줄 (화면 시험이 [취소][기본] 순서를 본다).
@@ -2927,6 +2999,22 @@ struct DialogDrawn {
     window: Rect,
     primary: Rect,
     cancel: Rect,
+    /// 본문의 보이는 자리, 스크롤하는지, 본문 내용 전체의 자리 (내용이 잘리는지·여백을 시험이 잰다).
+    body: Rect,
+    scrolls: bool,
+    content: Rect,
+}
+
+/// 버튼 줄 없는 대화 창(정보·설정)의 자리.
+fn plain_drawn<R>(s: &worker_ui::dialog::PlainDialogResponse<R>, content: Rect) -> DialogDrawn {
+    DialogDrawn {
+        window: s.window,
+        primary: Rect::NOTHING,
+        cancel: Rect::NOTHING,
+        body: s.body,
+        scrolls: s.scrolls,
+        content,
+    }
 }
 
 /// 표에 그린 머리와 값의 자리 (화면 시험이 RULES LOG-1·LOG-2 를 `assert_table_columns` 로 본다).
@@ -3092,6 +3180,29 @@ impl TableColumns {
     fn len(&self) -> usize {
         self.builder.widths.len()
     }
+}
+
+/// 열 폭의 합(열 사이 간격 포함)이 `ui` 의 폭보다 넓으면 표를 가로 스크롤 영역에 둔다: 머리와 값이 함께 움직이고
+/// 열 폭은 그대로다 (LOG-2). 좁은 창에서 끝 열의 머리가 잘리지 않고, 끝 열을 줄이지도 않는다.
+fn table_hscroll<R>(
+    ui: &mut egui::Ui,
+    id: &str,
+    cols: &TableColumns,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let gaps = cols.len().saturating_sub(1) as f32 * cols.builder.spacing;
+    let need = (cols.builder.widths.iter().sum::<f32>() + gaps).ceil();
+    if need <= ui.available_width() {
+        return add(ui);
+    }
+    egui::ScrollArea::horizontal()
+        .id_salt(("routeworker_table_hscroll", id))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.set_width(need);
+            add(ui)
+        })
+        .inner
 }
 
 /// `cols` 의 처음 폭과 간격으로 표를 만든다. 마지막 열은 남은 폭을 다 쓴다. 처음 폭이 바뀌면(보이는 행의 값이
@@ -3714,12 +3825,32 @@ mod tests {
             for (i, values) in drawn.values.iter().enumerate().take(6) {
                 assert_eq!(values.len(), app.routes.len(), "linux {linux}: column {i}");
             }
-            // 목적지·인터페이스는 위 끝에서 줄였다. 넷마스크·메트릭은 가장 큰 값의 폭이다.
+            // 인터페이스는 위 끝에서 줄였다. 목적지·게이트웨이는 값 범위가 정해진 열이라 위 끝(IPv6 최대 43자·39자)
+            // 안에서 보이는 값의 폭이고 줄이지 않는다. 넷마스크·메트릭은 가장 큰 값의 폭이다.
+            assert!(drawn.fixed[3].is_some(), "{:?}", drawn.fixed);
             assert!(
-                drawn.fixed[0].is_some() && drawn.fixed[3].is_some(),
+                drawn.fixed[0].is_none() && drawn.fixed[2].is_none(),
                 "{:?}",
                 drawn.fixed
             );
+            let mut upper = (0.0, 0.0);
+            pass(&ctx, |ui| {
+                let mono = TextStyle::Monospace;
+                upper = (
+                    value_width(ui, &"0".repeat(DEST_MAX_CHARS), mono.clone()),
+                    value_width(ui, &"0".repeat(GATEWAY_MAX_CHARS), mono),
+                );
+            });
+            for r in &drawn.values[0] {
+                assert!(
+                    r.width() <= upper.0 + 0.5,
+                    "destination {r:?} over {}",
+                    upper.0
+                );
+            }
+            for r in &drawn.values[2] {
+                assert!(r.width() <= upper.1 + 0.5, "gateway {r:?} over {}", upper.1);
+            }
             assert!(
                 drawn.fixed[1].is_some() && drawn.fixed[4].is_some(),
                 "{:?}",
@@ -3736,6 +3867,78 @@ mod tests {
             }
             assert_table_columns(&drawn_columns(&drawn));
         }
+    }
+
+    /// 최소 폭 760 에서 열 폭의 합이 창보다 넓으면 표가 가로로 스크롤한다: 머리는 값과 함께 움직이고 (LOG-1·2), 끝까지
+    /// 밀면 끝 열의 머리가 창 안에 다 보인다. IPv4·IPv6 보기, 한·영, 두 OS 꼴 (U-27).
+    #[test]
+    fn the_active_table_scrolls_sideways_when_its_columns_are_wider_than_the_window() {
+        let size = egui::vec2(760.0, 420.0);
+        let mut scrolled_cases = 0;
+        for linux in [false, true] {
+            for lang in [Lang::Ko, Lang::En] {
+                let _lang = i18n::test_lang(lang);
+                for family in [FamilyFilter::V4, FamilyFilter::V6] {
+                    let ctx = screen_ctx();
+                    let mode = if linux {
+                        PersistentMode::Profiles
+                    } else {
+                        PersistentMode::Registry
+                    };
+                    let mut app = test_app(&ctx, linux, mode);
+                    app.family = family;
+                    let case = format!("linux {linux} {lang:?} {family:?}");
+                    let mut drawn = DrawnTable::default();
+                    for _ in 0..4 {
+                        pass_at(&ctx, size, |ui| {
+                            egui::CentralPanel::default()
+                                .show(ui, |ui| drawn = app.active_table(ui));
+                        });
+                    }
+                    assert_table_columns(&drawn_columns(&drawn));
+                    let first = drawn.headings[0];
+                    let last = *drawn.headings.last().unwrap();
+                    assert!(first.left() >= 0.0, "{case}: {first:?}");
+                    if last.right() <= size.x {
+                        continue; // 창에 다 들어간다: 스크롤이 없다.
+                    }
+                    scrolled_cases += 1;
+                    // 표 위에서 오른쪽으로 끝까지 민다.
+                    let at = first.center();
+                    for _ in 0..3 {
+                        let input = egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+                            events: vec![
+                                egui::Event::PointerMoved(at),
+                                egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(-4000.0, 0.0),
+                                    source: egui::MouseWheelSource::Wheel,
+                                    phase: egui::TouchPhase::Move,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ],
+                            ..Default::default()
+                        };
+                        let _ = ctx.run_ui(input, |ui| {
+                            egui::CentralPanel::default()
+                                .show(ui, |ui| drawn = app.active_table(ui));
+                        });
+                    }
+                    let (moved, end) = (drawn.headings[0], *drawn.headings.last().unwrap());
+                    assert!(
+                        moved.left() < first.left(),
+                        "{case}: the table did not move"
+                    );
+                    assert!(
+                        end.right() <= size.x + 0.5,
+                        "{case}: the last heading {end:?} is cut by the window after scrolling"
+                    );
+                    assert_table_columns(&drawn_columns(&drawn));
+                }
+            }
+        }
+        assert!(scrolled_cases > 0, "no case is wider than the window");
     }
 
     /// 영구 표 둘(Windows 레지스트리, Linux NM 프로필)도 LOG-1·LOG-2 를 지킨다.
@@ -3818,8 +4021,9 @@ mod tests {
         let (drawn, _) = draw_table(&ctx, &mut app, App::persistent_table);
         assert_eq!(drawn.headings.len(), 6);
         assert_eq!(drawn.values[0].len(), 3);
-        // 목적지·게이트웨이·테이블·속성은 위 끝에서 줄였다.
-        assert!(drawn.fixed[0].is_some() && drawn.fixed[1].is_some() && drawn.fixed[3].is_some());
+        // 테이블·속성은 위 끝에서 줄였다. 목적지·게이트웨이는 값 범위가 정해진 열이라 줄이지 않는다 (U-27).
+        assert!(drawn.fixed[3].is_some());
+        assert!(drawn.fixed[0].is_none() && drawn.fixed[1].is_none());
         assert_table_columns(&drawn_columns(&drawn));
     }
 
@@ -3875,9 +4079,10 @@ mod tests {
                 PersistentMode::Registry
             };
             let mut bottoms = Vec::new();
+            // 같은 창에서 보기를 바꾼다 (영구 보기는 필터 줄 자리에 안내문을 둔다).
+            let ctx = screen_ctx();
+            let mut app = test_app(&ctx, linux, mode);
             for tab in [Tab::Active, Tab::Persistent] {
-                let ctx = screen_ctx();
-                let mut app = test_app(&ctx, linux, mode);
                 app.tab = tab;
                 let mut drawn = ToolbarDrawn::default();
                 let mut bottom = 0.0;
@@ -3890,8 +4095,9 @@ mod tests {
                         });
                     });
                 }
-                // 새로 고침, 새 라우트, 편집, 삭제, 자동 새로 고침, 설정, 정보, 필터 토글.
-                let want = if linux { 9 } else { 8 };
+                // 새로 고침, 새 라우트, 편집, 삭제, 자동 새로 고침, 설정, 정보. 활성 보기는 필터 토글이 더 있다.
+                let filters = if linux { 2 } else { 1 };
+                let want = 7 + if tab == Tab::Active { filters } else { 0 };
                 assert_eq!(drawn.buttons.len(), want, "linux {linux}");
                 let h = drawn.buttons[0].height();
                 for (i, b) in drawn.buttons.iter().enumerate() {
@@ -3903,10 +4109,7 @@ mod tests {
                 }
                 bottoms.push(bottom);
             }
-            assert!(
-                (bottoms[0] - bottoms[1]).abs() < 0.5,
-                "linux {linux}: {bottoms:?}"
-            );
+            assert!(bottoms[1] >= bottoms[0] - 0.5, "linux {linux}: {bottoms:?}");
         }
     }
 
@@ -3982,16 +4185,17 @@ mod tests {
                 for width in [760.0, 1080.0] {
                     let size = egui::vec2(width, 420.0);
                     let mut per_view = Vec::new();
+                    // 같은 창에서 보기를 바꾼다 (필터 줄 자리의 높이를 활성 보기에서 기억한다).
+                    let ctx = screen_ctx();
+                    let mode = if linux {
+                        PersistentMode::Profiles
+                    } else {
+                        PersistentMode::Registry
+                    };
+                    let mut app = test_app(&ctx, linux, mode);
+                    let p = app.persistent[0].clone();
+                    app.persistent = vec![p; 18];
                     for tab in [Tab::Active, Tab::Persistent] {
-                        let ctx = screen_ctx();
-                        let mode = if linux {
-                            PersistentMode::Profiles
-                        } else {
-                            PersistentMode::Registry
-                        };
-                        let mut app = test_app(&ctx, linux, mode);
-                        let p = app.persistent[0].clone();
-                        app.persistent = vec![p; 18];
                         app.tab = tab;
                         let mut drawn = ToolbarDrawn::default();
                         let mut bottom = 0.0;
@@ -4019,17 +4223,33 @@ mod tests {
                                 );
                             }
                         }
-                        per_view.push((drawn.bar_rows, drawn.filter_rows, bottom, case));
+                        per_view.push((
+                            drawn.bar_rows,
+                            drawn.filter_rows,
+                            drawn.filter_top,
+                            bottom,
+                            case,
+                        ));
                     }
+                    // 영구 보기는 필터 줄 자리에 안내문을 둔다: 도구 줄 줄 수와 그 자리의 시작 y 가 같다. 안내문이
+                    // 꺾여 더 높아지는 것은 괜찮으나 활성 보기보다 낮아지지는 않는다 (U-30, U-38).
                     let (a, b) = (&per_view[0], &per_view[1]);
-                    assert_eq!((a.0, a.1), (b.0, b.1), "{} / {}: rows", a.3, b.3);
+                    assert_eq!((a.0, a.1), (b.0, b.1), "{} / {}: rows", a.4, b.4);
                     assert!(
                         (a.2 - b.2).abs() < 0.5,
-                        "{} / {}: {} / {}",
-                        a.3,
-                        b.3,
+                        "{} / {}: the filter slot starts at {} / {}",
+                        a.4,
+                        b.4,
                         a.2,
                         b.2
+                    );
+                    assert!(
+                        b.3 >= a.3 - 0.5,
+                        "{} / {}: the slot is shorter ({} / {})",
+                        a.4,
+                        b.4,
+                        a.3,
+                        b.3
                     );
                 }
             }
@@ -4118,7 +4338,7 @@ mod tests {
                                 });
                             });
                         }
-                        rows.push((drawn.bar_rows, drawn.filter_rows));
+                        rows.push(drawn.bar_rows);
                     }
                     assert_eq!(
                         rows[0], rows[1],
@@ -4153,15 +4373,22 @@ mod tests {
     }
 
     /// 높이 420 의 앱 창(최소 크기)에서 대화 창은 앱 창 안에 들고 가장자리와 12 떨어진다. 넘치는 내용은 본문이
-    /// 스크롤한다 (WIN-1, SPC-2 U-5, 크레이트 `Dialog`). 정보 창, 설정 창, 새 라우트 창, 여러 라우트 삭제 확인 창.
+    /// 스크롤하고, 스크롤하지 않으면 내용이 본문 안에 다 든다. 내용은 창 폭을 넘지 않고, [취소][기본] 은 창 안에서
+    /// 본문 아래에 있어 가려지지 않는다 (WIN-1, SPC-2 U-5, 크레이트 `Dialog`). 글꼴 높이가 다른 OS 를 생각해 글자
+    /// 크기를 1.0·1.3 배로 본다. 정보 창, 설정 창, 새 라우트 창(두 OS 꼴), 여러 라우트 삭제 확인 창.
     #[test]
     fn dialogs_fit_a_small_app_window() {
         type Open = fn(&mut App);
-        let cases: [(&str, Open); 4] = [
-            ("about", |app| app.about_open = true),
-            ("settings", |app| app.settings_open = true),
-            ("new route", |app| app.form = Some(RouteForm::new())),
-            ("delete many", |app| {
+        let cases: [(&str, bool, Open); 5] = [
+            ("about", false, |app| app.about_open = true),
+            ("settings", false, |app| app.settings_open = true),
+            ("new route", false, |app| app.form = Some(RouteForm::new())),
+            ("new route linux", true, |app| {
+                let mut form = RouteForm::new();
+                form.persistent = true;
+                app.form = Some(form);
+            }),
+            ("delete many", false, |app| {
                 let mut routes = app.routes.clone();
                 routes.extend(app.routes.clone());
                 routes.extend(app.routes.clone());
@@ -4172,31 +4399,84 @@ mod tests {
         for lang in [Lang::Ko, Lang::En] {
             let _lang = i18n::test_lang(lang);
             for size in [egui::vec2(760.0, 420.0), egui::vec2(1080.0, 420.0)] {
-                for (case, open) in cases {
-                    let ctx = screen_ctx();
-                    let mut app = test_app(&ctx, false, PersistentMode::Registry);
-                    open(&mut app);
-                    let mut window = None;
-                    for _ in 0..5 {
-                        pass_at(&ctx, size, |ui| {
-                            let c = ui.ctx().clone();
-                            window = app
-                                .about_dialog(&c)
-                                .or_else(|| app.settings_dialog(&c))
-                                .or_else(|| app.form_dialog(&c).map(|d| d.window))
-                                .or_else(|| app.confirm_dialog(&c).map(|d| d.window));
+                for scale in [1.0_f32, 1.3] {
+                    for (case, linux, open) in cases {
+                        let ctx = screen_ctx();
+                        ctx.all_styles_mut(|s| {
+                            for font in s.text_styles.values_mut() {
+                                font.size *= scale;
+                            }
                         });
+                        let mode = if linux {
+                            PersistentMode::Profiles
+                        } else {
+                            PersistentMode::Registry
+                        };
+                        let mut app = test_app(&ctx, linux, mode);
+                        open(&mut app);
+                        let mut drawn = None;
+                        for _ in 0..6 {
+                            pass_at(&ctx, size, |ui| {
+                                let c = ui.ctx().clone();
+                                drawn = app
+                                    .about_dialog(&c)
+                                    .or_else(|| app.settings_dialog(&c))
+                                    .or_else(|| app.form_dialog(&c))
+                                    .or_else(|| app.confirm_dialog(&c));
+                            });
+                        }
+                        let d = drawn.unwrap_or_else(|| panic!("{case}: open"));
+                        let w = d.window;
+                        let at = format!("{lang:?} {size:?} x{scale} {case}");
+                        let margin = worker_ui::dialog::DIALOG_SCREEN_MARGIN;
+                        let tol = 0.5;
+                        assert!(
+                            w.top() >= margin - tol
+                                && w.bottom() <= size.y - margin + tol
+                                && w.left() >= margin - tol
+                                && w.right() <= size.x - margin + tol,
+                            "{at}: {w:?} is not inside the app window with {margin} around"
+                        );
+                        // 테두리에서 글자까지의 안쪽 왼쪽 여백은 U-5 값(7) 이상이다 (크레이트 `Dialog` 의 여백).
+                        assert!(
+                            d.content.left() - w.left() >= 7.0 - tol,
+                            "{at}: the left margin is {}",
+                            d.content.left() - w.left()
+                        );
+                        if d.scrolls {
+                            assert!(
+                                d.body.height() < d.content.height(),
+                                "{at}: scrolls but the content fits"
+                            );
+                        } else {
+                            assert!(
+                                d.content.bottom() <= d.body.bottom() + tol,
+                                "{at}: the content {:?} runs out of the body {:?} without scrolling",
+                                d.content,
+                                d.body
+                            );
+                        }
+                        assert!(
+                            d.content.right() <= d.body.right() + tol,
+                            "{at}: the content {:?} is wider than the body {:?}",
+                            d.content,
+                            d.body
+                        );
+                        assert!(
+                            d.body.bottom() <= w.bottom() + tol,
+                            "{at}: the body {:?} is below the window {w:?}",
+                            d.body
+                        );
+                        if d.primary.is_positive() {
+                            for (name, b) in [("primary", d.primary), ("cancel", d.cancel)] {
+                                assert!(
+                                    w.contains_rect(b) && b.top() >= d.body.bottom() - tol,
+                                    "{at}: {name} {b:?} is covered or outside {w:?} (body {:?})",
+                                    d.body
+                                );
+                            }
+                        }
                     }
-                    let w = window.unwrap_or_else(|| panic!("{case}: open"));
-                    let margin = worker_ui::dialog::DIALOG_SCREEN_MARGIN;
-                    let tol = 0.5;
-                    assert!(
-                        w.top() >= margin - tol
-                            && w.bottom() <= size.y - margin + tol
-                            && w.left() >= margin - tol
-                            && w.right() <= size.x - margin + tol,
-                        "{lang:?} {size:?} {case}: {w:?} is not inside the app window with {margin} around"
-                    );
                 }
             }
         }
