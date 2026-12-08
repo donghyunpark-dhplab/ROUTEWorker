@@ -16,7 +16,7 @@ use crate::model::{PersistentRoute, Route, RouteSpec, prefix_to_mask_v4};
 use crate::text;
 
 pub use elevate::{is_elevated, relaunch_as_admin as relaunch_elevated};
-pub use route::{add_route, delete_route, list_interfaces, list_routes};
+pub use route::{add_route, delete_route, delete_route_as, list_interfaces, list_routes};
 
 /// 수정/삭제 시 그대로 API에 돌려주는 원본 행.
 pub type RawRoute = windows::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2;

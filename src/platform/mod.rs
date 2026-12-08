@@ -347,6 +347,12 @@ pub fn delete_route(route: &Route) -> Result<(), Error> {
     imp::delete_route(route)
 }
 
+/// [`delete_route`] 와 같고, 실패 문구의 작업 이름만 `op`(사전 키)로 바꾼다.
+/// 예: 편집에서 영구 라우트로 저장한 뒤 옛 라우트를 지울 때 "기존 라우트 삭제 실패 · …".
+pub fn delete_route_as(route: &Route, op: &str) -> Result<(), Error> {
+    imp::delete_route_as(route, op)
+}
+
 /// `f` 안의 변경을 한 묶음으로 보낸다. Linux: 도우미를 한 번만 띄운다(인증 한 번). Windows: 그냥 `f()`.
 pub fn batch<R>(f: impl FnOnce() -> R) -> R {
     imp::batch(f)

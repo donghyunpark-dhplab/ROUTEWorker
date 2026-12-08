@@ -58,7 +58,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1
 - `CFLAGS=/d1trimfile:` 은 C 코드를 MSVC 로 컴파일하는 의존성용이다. 지금 Windows 의존성에는 없지만(`cargo tree --target x86_64-pc-windows-msvc -e build -i cc` 가 비어 있음) 생겨도 가려지게 둔다.
 - 스크립트가 바꾼 환경 변수(`CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS`, `CFLAGS`)는 끝나면(실패해도) 원래 값으로 되돌린다.
 - 서드파티 고지 `THIRD-PARTY-NOTICES.txt` 는 저장소 루트에 커밋해 두는 일반 텍스트 파일이다. `tools/gen-third-party-notices.mjs`(SockWorker 에서 옮김, Node 내장 기능과 cargo·rustc 만 씀)가 Windows x86_64 와 Linux x86_64 두 대상의 의존성을 합쳐 만든다. 패키지에 라이선스 본문이 없는 의존성의 본문·추가 고지·lucide 글꼴 라이선스는 `third-party/`(README 참고)에 출처와 sha256 을 적어 둔다. 의존성을 바꾸면 다시 만들어 함께 커밋한다.
-- v0.3.0 까지의 Windows exe 는 가리지 않고 빌드했다 (2026-12-08, 이 PC 에 남은 v0.3.0 빌드 exe 안에 빌드 PC 의 홈 경로가 글자로 남아 있음을 확인).
+- v0.3.0 까지는 가리지 않고 빌드했다 (2026-12-08, 이 PC 에 남은 v0.3.0 빌드 exe 안에 빌드 PC 의 홈 경로가 글자로 남아 있음을 확인). 2026-12-08 에 v0.3.0 의 Windows·Linux 파일을 가려 다시 빌드해 바꿨고, v0.2.x 의 Windows 첨부는 내렸다.
 
 ## Linux 릴리스 만들기
 
