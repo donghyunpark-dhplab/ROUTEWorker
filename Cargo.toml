@@ -69,5 +69,5 @@ assets = [
     ["assets/routeworker-icon.svg", "usr/share/icons/hicolor/scalable/apps/com.dhplab.routeworker.svg", "644"],
     ["LICENSE", "usr/share/doc/routeworker/", "644"],
     ["assets/LICENSE-lucide.txt", "usr/share/doc/routeworker/", "644"],
-    ["dist/licenses/THIRD_PARTY_LICENSES.html", "usr/share/doc/routeworker/", "644"],
+    ["THIRD-PARTY-NOTICES.txt", "usr/share/doc/routeworker/", "644"],
 ]
