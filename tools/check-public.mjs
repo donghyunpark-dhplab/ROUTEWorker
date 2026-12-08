@@ -289,6 +289,7 @@ function report({ findings, warnings }) {
 function selfTest() {
   const B = "\\";
   const U = "Us" + "ers";
+  const H = "ho" + "me";
   const P = "-pri" + "vate";
   const ACCT = "zed42";
   /** [path, [[line, expected rule or null], ...]] */
@@ -353,7 +354,7 @@ function selfTest() {
       [`Forward: c:/${U.toLowerCase()}/dan/x`, "user-path"],
       [`No drive: ${B}${U}${B}eve${B}x`, "user-path"],
       [`Example: C:${B}${U}${B}<name>${B}.cargo`, null],
-      [`Linux: /home/carol/work`, "user-path"],
+      [`Linux: /${H}/carol/work`, "user-path"],
       [`Mac: /${U}/dave/code`, "user-path"],
       [`Placeholders: /home/<name>/, /${U}/<name>/, /home/$USER/, C:${B}${U}${B}%USERNAME%${B}x`, null],
       [`Profile: %USERPROFILE%${B}AppData${B}Local and ~${B}AppData${B}Roaming`, null],
@@ -364,7 +365,7 @@ function selfTest() {
       [`Link: https://example.com/home/frank/${U}/x`, null],
       [`Repo: git@github.com:acme/SOCKWorker${P}.git`, "private-repo"],
       [`Words: the \`${P}\` suffix`, null],
-      [`Allowed: /home/gina/x ${ALLOW_MARK}`, null],
+      [`Allowed: /${H}/gina/x ${ALLOW_MARK}`, null],
       [`Empty: C:${B}${U}${B}`, null],
     ]],
   ];
@@ -388,8 +389,8 @@ function selfTest() {
     writeFileSync(path.join(repo, ".gitignore"), "ignored.txt\n");
     git(repo, ["add", "-A"]);
     // Not added: one ignored (no warning), one not ignored (warning only, not a finding).
-    writeFileSync(path.join(repo, "ignored.txt"), `/home/carol/x\n`);
-    writeFileSync(path.join(repo, "scratch.txt"), `/home/carol/x\n`);
+    writeFileSync(path.join(repo, "ignored.txt"), `/${H}/carol/x\n`);
+    writeFileSync(path.join(repo, "scratch.txt"), `/${H}/carol/x\n`);
 
     const got = scan(repo, knownNames([ACCT], false));
     const gotKeys = got.findings.map((f) => `${f.file}:${f.line}:${f.rule}`);
