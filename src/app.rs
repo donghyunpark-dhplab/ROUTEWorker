@@ -42,6 +42,18 @@ pub const APP_TITLE: &str = text::APP_NAME;
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/routeworker-icon-256.png");
 /// "정보" 대화 상자의 회사 로고 (밝은 배경용 가로형). 색·비율을 바꾸지 말 것 (브랜드 규칙).
 const COMPANY_LOGO_PNG: &[u8] = include_bytes!("../assets/dhplab-logo-horizontal-640.png");
+/// 어두운 배경용 가로형 로고 (브랜드 폴더의 on-dark 2000px 를 밝은 쪽과 같은 방법으로 640 으로 줄임).
+const COMPANY_LOGO_ON_DARK_PNG: &[u8] =
+    include_bytes!("../assets/dhplab-logo-horizontal-on-dark-640.png");
+
+/// 테마에 맞는 회사 로고: 어두운 테마는 어두운 배경용 (BRAND). 다시 칠하지 않고 정해진 파일만 고른다.
+fn company_logo_png(dark_mode: bool) -> &'static [u8] {
+    if dark_mode {
+        COMPANY_LOGO_ON_DARK_PNG
+    } else {
+        COMPANY_LOGO_PNG
+    }
+}
 const WEBSITE_URL: &str = "https://dhplab.com";
 const REPO_URL: &str = "https://github.com/donghyunpark-dhplab/ROUTEWorker";
 /// 배포물에 함께 넣는 서드파티 라이선스 고지. 저장소 루트의 일반 텍스트 파일로,
@@ -264,7 +276,12 @@ pub struct App {
     confirm: Option<Confirm>,
     about_open: bool,
     /// "정보" 대화 상자를 처음 열 때 만든다: (앱 아이콘, 회사 로고).
-    about_textures: Option<(egui::TextureHandle, egui::TextureHandle)>,
+    /// (앱 아이콘, 밝은 배경용 로고, 어두운 배경용 로고)
+    about_textures: Option<(
+        egui::TextureHandle,
+        egui::TextureHandle,
+        egui::TextureHandle,
+    )>,
     /// 설정 창 (화면 언어).
     settings_open: bool,
     settings: Settings,
@@ -2742,15 +2759,21 @@ impl App {
         if !self.about_open {
             return None;
         }
-        let (icon, logo) = self
+        let (icon, logo_light, logo_dark) = self
             .about_textures
             .get_or_insert_with(|| {
                 (
                     load_png_texture(ctx, "app_icon", APP_ICON_PNG),
-                    load_png_texture(ctx, "company_logo", COMPANY_LOGO_PNG),
+                    load_png_texture(ctx, "company_logo", company_logo_png(false)),
+                    load_png_texture(ctx, "company_logo_on_dark", company_logo_png(true)),
                 )
             })
             .clone();
+        let logo = if ctx.theme() == egui::Theme::Dark {
+            logo_dark
+        } else {
+            logo_light
+        };
         let title = tf("about.title", &[("app", text::APP_NAME)]);
         let mut open = true;
         let mut open_failed: Option<Error> = None;
@@ -3350,6 +3373,16 @@ mod container_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 정보 창 로고는 테마마다 정해진 파일을 고르고(어두운 테마는 어두운 배경용), 두 파일의 크기가 같다.
+    #[test]
+    fn the_company_logo_follows_the_theme() {
+        assert_eq!(company_logo_png(false), COMPANY_LOGO_PNG);
+        assert_eq!(company_logo_png(true), COMPANY_LOGO_ON_DARK_PNG);
+        assert_ne!(COMPANY_LOGO_PNG, COMPANY_LOGO_ON_DARK_PNG);
+        // PNG IHDR: 가로·세로는 16~24 바이트.
+        assert_eq!(COMPANY_LOGO_PNG[16..24], COMPANY_LOGO_ON_DARK_PNG[16..24]);
+    }
 
     fn route(dest: &str, prefix: u8, kind: RouteKind) -> Route {
         let dest: IpAddr = dest.parse().unwrap();
