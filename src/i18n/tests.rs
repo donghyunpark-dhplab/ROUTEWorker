@@ -176,6 +176,10 @@ fn button_keys_start_with_btn_and_differ() {
 }
 
 /// 상태 표시줄에 보이는 문구의 키 (STS-1). 상태 표시줄의 성공·실패 문구, 실패 틀에 들어가는 작업 이름과 이유.
+///
+/// 툴팁에만 쓰는 키는 처음부터 여기 들지 않는다 (예외 목록이 아니다). 예: `common.target_error`
+/// "{target}: {error}" 는 꺼진 삭제 버튼의 툴팁에만 쓰고, 상태 표시줄은 목적지와 이유를 " · " 로 잇는다
+/// (`app.rs`, PM 답 2026-12-08). `common.shortcut_tip`, `*_tip`, `toolbar.no_*` 도 툴팁이다.
 fn is_status_line_key(key: &str) -> bool {
     const PREFIXES: &[&str] = &[
         "status.", "result.", "error.", "op.", "helper.", "windows.", "nm.err_",
@@ -228,6 +232,10 @@ fn status_line_texts_follow_sts_1() {
             assert!(!v.contains(". \u{b7}"), "{lang:?} {k}: \". ·\" in {v:?}");
         }
         assert!(checked > 100, "{checked}");
+    }
+    // 툴팁 틀은 상태 표시줄 키가 아니다 (쌍점이 있어도 된다).
+    for key in ["common.target_error", "common.shortcut_tip"] {
+        assert!(!is_status_line_key(key), "{key}");
     }
     // 실패 틀의 잇는 글자는 " · " 하나다 (PM 답 3).
     assert_eq!(

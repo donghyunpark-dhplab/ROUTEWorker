@@ -215,10 +215,15 @@ pub fn add_route(spec: &RouteSpec) -> Result<(), Error> {
 }
 
 pub fn delete_route(route: &Route) -> Result<(), Error> {
+    delete_route_as(route, "op.delete_route")
+}
+
+/// [`delete_route`] 와 같고, 실패 문구의 작업 이름만 `op`(사전 키)다.
+pub fn delete_route_as(route: &Route, op: &str) -> Result<(), Error> {
     if let Some(reason) = delete_block_reason(route) {
-        return Err(op_failed("op.delete_route", &reason));
+        return Err(op_failed(op, &reason));
     }
-    helper_call("op.delete_route", &delete_request(route))
+    helper_call(op, &delete_request(route))
 }
 
 /// 편집 절차 (docs/LINUX.md 4절). [`plan_edit`] 가 고른다.
@@ -859,6 +864,12 @@ mod tests {
 
         // 화면이 막은 것은 도우미 명령을 만들기 전에 막는다.
         assert!(delete_route(&bh).unwrap_err().contains("blackhole"));
+        // 편집 중 옛 라우트를 지울 때는 작업 이름만 "기존 라우트 삭제" 다.
+        assert!(
+            delete_route_as(&bh, "op.delete_old_route")
+                .unwrap_err()
+                .starts_with("기존 라우트 삭제 실패 · ")
+        );
     }
 
     #[test]

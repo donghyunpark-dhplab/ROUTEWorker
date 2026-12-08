@@ -170,10 +170,12 @@ pub fn add_route(spec: &RouteSpec) -> Result<(), Error> {
 
 /// 활성 라우팅 테이블에서 라우트를 삭제한다.
 pub fn delete_route(route: &Route) -> Result<(), Error> {
-    check(
-        unsafe { DeleteIpForwardEntry2(&route.raw) },
-        "op.delete_route",
-    )
+    delete_route_as(route, "op.delete_route")
+}
+
+/// [`delete_route`] 와 같고, 실패 문구의 작업 이름만 `op`(사전 키)다.
+pub fn delete_route_as(route: &Route, op: &str) -> Result<(), Error> {
+    check(unsafe { DeleteIpForwardEntry2(&route.raw) }, op)
 }
 
 /// 기존 라우트의 메트릭만 바꾼다 (대상/게이트웨이/인터페이스는 그대로).

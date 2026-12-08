@@ -142,6 +142,7 @@ const KO: &[(&str, &str)] = &[
     // op (오류 틀 안의 작업 이름)
     ("op.add_route", "라우트 추가"),
     ("op.delete_route", "라우트 삭제"),
+    ("op.delete_old_route", "기존 라우트 삭제"),
     ("op.change_route", "라우트 변경"),
     ("op.change_metric", "메트릭 변경"),
     ("op.read_routes", "라우팅 테이블 조회"),
@@ -293,6 +294,7 @@ const EN: &[(&str, &str)] = &[
     // op (verb phrases inside the error template)
     ("op.add_route", "add the route"),
     ("op.delete_route", "delete the route"),
+    ("op.delete_old_route", "delete the old route"),
     ("op.change_route", "change the route"),
     ("op.change_metric", "change the metric"),
     ("op.read_routes", "read the routing table"),

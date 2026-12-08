@@ -466,7 +466,8 @@ fn profiles_apply(
             platform::persistent_add(spec)?;
             // 같은 장치의 옛 라우트는 Reapply 가 이미 지웠을 수 있다. 남아 있으면 정확히 지운다.
             if old.key() != spec.key() && still_present(&old) {
-                platform::delete_route(&old).map_err(|e| {
+                // 실패하면 "영구 라우트로 저장했습니다 · 기존 라우트 삭제 실패 · {이유}".
+                platform::delete_route_as(&old, "op.delete_old_route").map_err(|e| {
                     after_partial(
                         "error.persistent_saved_delete_failed",
                         e,
@@ -2578,6 +2579,34 @@ mod tests {
         assert_eq!(
             after("error.active_changed_but", with_detail).detail(),
             Some("raw")
+        );
+    }
+
+    /// 편집에서 영구 라우트로 저장한 뒤 옛 라우트를 지우다 실패: 작업 이름은 "기존 라우트 삭제"
+    /// (`platform::delete_route_as(.., "op.delete_old_route")` 가 만드는 실패 문구).
+    #[test]
+    fn saved_then_old_route_delete_failed() {
+        let saved_but = |e| {
+            after_partial(
+                "error.persistent_saved_delete_failed",
+                e,
+                "error.persistent_saved_canceled",
+            )
+        };
+        assert_eq!(
+            saved_but(op_failed("op.delete_old_route", "x")),
+            failed("영구 라우트로 저장했습니다 · 기존 라우트 삭제 실패 · x")
+        );
+        let canceled = saved_but(Error::canceled(t("error.auth_canceled")));
+        assert!(canceled.is_auth_canceled());
+        assert_eq!(
+            canceled,
+            "영구 라우트로 저장했습니다 · 인증을 취소해 기존 라우트는 지우지 않았습니다"
+        );
+        let _en = i18n::test_lang(Lang::En);
+        assert_eq!(
+            saved_but(op_failed("op.delete_old_route", "x")),
+            failed("Saved as a persistent route · Could not delete the old route · x")
         );
     }
 
