@@ -60,6 +60,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1
 - 서드파티 고지 `THIRD-PARTY-NOTICES.txt` 는 저장소 루트에 커밋해 두는 일반 텍스트 파일이다. `tools/gen-third-party-notices.mjs`(SockWorker 에서 옮김, Node 내장 기능과 cargo·rustc 만 씀)가 Windows x86_64 와 Linux x86_64 두 대상의 의존성을 합쳐 만든다. 패키지에 라이선스 본문이 없는 의존성의 본문·추가 고지·lucide 글꼴 라이선스는 `third-party/`(README 참고)에 출처와 sha256 을 적어 둔다. 의존성을 바꾸면 다시 만들어 함께 커밋한다.
 - v0.3.0 까지의 Windows exe 는 가리지 않고 빌드했다 (2026-12-08, 이 PC 에 남은 v0.3.0 빌드 exe 안에 빌드 PC 의 홈 경로가 글자로 남아 있음을 확인).
 
+## Linux 릴리스 만들기
+
+`installer/build-linux.sh` 하나로 한다 (Ubuntu/Debian x86_64, 필요한 도구는 스크립트 머리말). 먼저 `node tools/check-public.mjs` 가 0 findings 인지 본다.
+
+```bash
+bash installer/build-linux.sh          # .deb + AppImage → dist/ (--deb 면 .deb 만)
+bash installer/build-linux.sh --check-leaks <파일|폴더>...   # 경로 새김 검사만 (빌드 안 함)
+```
+
+- 순서: `cargo fetch --locked`(의존성을 여기서 한 번만 받음) → `node tools/gen-third-party-notices.mjs --check`(커밋한 `THIRD-PARTY-NOTICES.txt` 가 낡았으면 여기서 실패, 받아 둔 의존성으로 네트워크 없이 돎) → `cargo test --frozen` → 경로 가리기를 켠 `cargo zigbuild --frozen` → glibc 검사 → 바이너리 새김 검사 → `cargo deb --no-build --frozen` → .deb 새김 검사 → AppDir 새김 검사 → AppImage. `--frozen` 이라 fetch 뒤로는 네트워크도 Cargo.lock 변경도 없다.
+- 경로 가리기는 스크립트가 직접 한다 (Windows 의 손으로 하는 절차와 같은 목적): `RUSTFLAGS` 에 `--remap-path-prefix`(`$HOME`→`/home`, cargo→`/cargo`, rustup→`/rustup`, 저장소→`/build`), `CFLAGS`·`CXXFLAGS` 에 `-ffile-prefix-map`. `CARGO_HOME`·`RUSTUP_HOME` 이 있으면 그것을 쓴다. 원래 `RUSTFLAGS` 는 뒤에 이어 붙이고, `CARGO_ENCODED_RUSTFLAGS` 가 있거나 경로에 빈칸이 있으면 오류로 멈춘다. `cargo test` 는 가리지 않는다(배포 파일에 안 들어가고, 평소 `cargo test` 캐시와 어긋나지 않게).
+- 새김 검사: 바이너리 둘, .deb 를 푼 것(파일과 제어 정보), AppDir 안에 계정 이름·`$HOME`·`/home/` 이 ASCII 나 UTF-16LE 로 한 번이라도 있으면 exit 1. 이미 만든 파일은 `--check-leaks` 로 따로 본다 (AppImage 는 안에서 풀어서: 압축돼 있어 파일 자체로는 못 본다).
+- 2026-12-08 에 게시된 v0.3.0 의 Linux .deb 와 AppImage 는 태그 v0.3.0 에서 경로를 가리고 다시 빌드해 `SHA256SUMS` 와 함께 교체했다. v0.2.x 에는 Linux 파일이 없었다. 그 전에 빌드한 것에는 빌드 PC 의 홈 경로가 남아 있었다.
+- 서드파티 고지: .deb 는 `/usr/share/doc/routeworker/`, AppImage 는 `usr/share/doc/routeworker/` 에 `THIRD-PARTY-NOTICES.txt`·`LICENSE`·`LICENSE-lucide.txt`·`copyright`(.deb 와 같은 내용)를 넣는다 (정보 창이 `usr/bin/routeworker` 에서 `../share/doc/routeworker/` 로 찾는다).
+- 스크립트가 `umask 022` 를 걸어 AppRun 이 0755 로 나온다 (그룹 쓰기 umask 로 다시 빌드한 v0.3.0 은 0775 가 됐었다).
+
 ## 구조
 
 | 파일 | 역할 |
@@ -80,10 +96,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1
 | `src/icons.rs`, `src/lucide.gen.rs` | UI 아이콘: lucide 아이콘 글꼴 등록과 그리기 도우미, 생성된 아이콘 표 |
 | `tools/gen-icon-font.mjs` | `assets/lucide-subset.ttf`(쓰는 글리프만)·`lucide.gen.rs`·`assets/LICENSE-lucide.txt` 생성 (Node, npm 의존 없음). `--check`, `--check --source <lucide-static 1.82.0 패키지>` |
 | `installer/build.ps1` | Windows 릴리스 zip·`SHA256SUMS.windows` (위 "Windows 릴리스 만들기"). `-AllowDirty` 는 시험용 |
-| `installer/build-linux.sh` | Linux 배포 파일: cargo-zigbuild(glibc 2.35)로 `routeworker`·`routeworker-helper` 릴리스 빌드, glibc 검사, cargo-about 고지, `cargo deb --no-build`, AppImage → `dist/` (`--deb` 면 .deb 만). docs/LINUX.md 9절 |
+| `installer/build-linux.sh` | Linux 배포 파일: cargo-zigbuild(glibc 2.35)로 `routeworker`·`routeworker-helper` 릴리스 빌드, glibc 검사, `cargo deb --no-build`, AppImage → `dist/`(고지 `THIRD-PARTY-NOTICES.txt` 는 만들지 않고 `--check` 만, 둘 다에 넣는다) (`--deb` 면 .deb 만). docs/LINUX.md 9절 |
 | `Cargo.toml` `[package.metadata.deb]` | .deb 내용·의존성 (dlopen 하는 창·GL·fontconfig 라이브러리와 `pkexec \| policykit-1` 은 직접 적음, NM 은 Suggests 만) |
 | `THIRD-PARTY-NOTICES.txt`, `tools/gen-third-party-notices.mjs`, `third-party/` | 서드파티 라이선스 고지(커밋하는 일반 텍스트)와 그 생성기(`--check` 는 낡았는지 검사), 보충 본문. 정보 창의 "서드파티 라이선스"가 이 파일을 연다(exe 옆, Linux 는 `../share/doc/routeworker` 도). Windows zip 과 .deb 에 들어간다 |
-| `about.toml`, `about.hbs` | cargo-about 설정(허용 라이선스, 위 생성기도 같은 목록을 쓴다)과 `THIRD_PARTY_LICENSES.html` 틀. 지금은 `build-linux.sh` 만 쓴다 |
 | `tools/check-public.mjs` | 공개 저장소 검사 (위 "공개 저장소 검사", Node, npm 의존 없음). `--self-test` |
 | `packaging/linux/com.dhplab.routeworker.policy` | polkit 정책 (`exec.path` = `helper_client.rs` 의 `HELPER_PATH`) |
 | `packaging/linux/com.dhplab.routeworker.desktop`, `….metainfo.xml` | 메뉴 항목·AppStream 정보. 파일 이름 = Wayland app_id(`src/main.rs` `APP_ID`), X11 WM_CLASS 도 같은 값 |

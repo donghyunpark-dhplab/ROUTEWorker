@@ -384,9 +384,12 @@ mod tests {
     }
 
     /// pkexec 종료 코드 126 은 취소, 127 은 권한 없음으로 구분한다 (가짜 pkexec 대신 종료 코드만 내는 스크립트).
+    ///
+    /// 방금 쓴 스크립트를 직접 exec 하면 안 된다: 다른 시험 스레드가 그 사이 fork 하면 자식이 아직 열려 있는
+    /// 쓰기 fd 를 물려받아, exec 가 ETXTBSY("Text file busy")로 가끔 실패한다. 그래서 스크립트는 실행 파일로
+    /// 만들지 않고 `/bin/sh <스크립트>` 로 돌린다 (가짜 pkexec 자리에 sh). 종료 코드 해석은 실행 방식과 무관하다.
     #[test]
     fn pkexec_exit_codes() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("rw-pkexec-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let run = |code: i32| {
@@ -398,8 +401,11 @@ mod tests {
                 ),
             )
             .unwrap();
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let mut s = Session::start(&Launch::Direct(script)).expect("start");
+            let launch = Launch::Pkexec {
+                pkexec: PathBuf::from("/bin/sh"),
+                helper: script,
+            };
+            let mut s = Session::start(&launch).expect("start");
             let req = Request::Add {
                 dest: "198.51.100.0".parse().unwrap(),
                 prefix: 24,

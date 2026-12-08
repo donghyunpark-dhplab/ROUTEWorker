@@ -4,7 +4,7 @@ Inputs for `tools/gen-third-party-notices.mjs` that cannot be taken from the dep
 themselves. The notice file it writes is a legal notice shipped with the app: **everything here is
 copied verbatim from the source recorded in the manifest. Never write, paraphrase or "fix up" a licence
 text or a copyright line.** The script and this folder are ported from SockWorker (same rules); the
-licence policy (allow-list) is `accepted` in `about.toml`.
+licence policy (the accepted-licence list) lives inside the generator (`ALLOWED_LIST`).
 
 ## Output
 
