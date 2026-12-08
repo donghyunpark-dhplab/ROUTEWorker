@@ -1,7 +1,9 @@
 //! egui 기반 UI.
 
 use std::net::{IpAddr, Ipv6Addr};
-use std::sync::mpsc;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -26,6 +28,9 @@ const WEBSITE_URL: &str = "https://dhplab.com";
 /// UI가 한국어이므로 한국어 제품 페이지로 연결한다 (영어: https://dhplab.com/routeworker/).
 const PRODUCT_URL: &str = "https://dhplab.com/ko/routeworker/";
 const REPO_URL: &str = "https://github.com/donghyunpark-dhplab/ROUTEWorker";
+/// 배포물에 함께 넣는 서드파티 라이선스 고지 (cargo-about, `about.hbs`).
+/// Windows zip 은 exe 옆에, Linux 는 `installer/build-linux.sh` 가 doc 폴더에 넣는다.
+const NOTICES_FILE: &str = "THIRD_PARTY_LICENSES.html";
 
 const AUTO_REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 /// 자동 새로 고침 때 NetworkManager 상태를 다시 읽는 간격 (Linux). 수동 새로 고침과 변경 뒤에는 바로 읽는다.
@@ -494,6 +499,45 @@ fn linux_comeback_notes(routes: &[&Route]) -> Vec<(String, bool)> {
         ));
     }
     notes
+}
+
+/// `exe_dir` 에 있는 프로그램의 고지 파일 후보 (SockWorker 와 같은 방식): 실행 파일 옆(Windows zip),
+/// Linux 는 `bin/..` 아래 doc 폴더도 본다 (.deb `/usr/share/doc/routeworker`, AppImage 의 `AppDir/usr/...`).
+fn notices_candidates(exe_dir: &Path) -> Vec<PathBuf> {
+    let mut v = vec![exe_dir.join(NOTICES_FILE)];
+    if cfg!(target_os = "linux") {
+        v.push(exe_dir.join("../share/doc/routeworker").join(NOTICES_FILE));
+    }
+    v
+}
+
+/// 고지 파일 위치. 한 번만 찾는다 (프레임마다 디스크를 보지 않게).
+fn notices_path() -> Option<&'static Path> {
+    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        notices_candidates(exe.parent()?)
+            .into_iter()
+            .find(|p| p.is_file())
+    })
+    .as_deref()
+}
+
+/// 파일을 OS 기본 프로그램으로 연다: Windows explorer.exe, Linux xdg-open.
+fn open_file(path: &Path) -> std::io::Result<()> {
+    let program = if cfg!(windows) {
+        "explorer.exe"
+    } else {
+        "xdg-open"
+    };
+    let mut child = Command::new(program).arg(path).spawn()?;
+    // 끝난 xdg-open 이 좀비로 남지 않게 따로 기다린다.
+    std::thread::Builder::new()
+        .name("open-file-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        })?;
+    Ok(())
 }
 
 /// 내장 PNG를 egui 텍스처로 올린다.
@@ -2117,6 +2161,18 @@ impl App {
                 ui.label(PUBLISHER);
                 ui.weak(COPYRIGHT);
                 ui.weak("MIT 라이선스");
+                // 서드파티 라이선스 고지 (용어: GLOSSARY G-33). 파일이 없으면 흐리게 두고 까닭을 툴팁으로.
+                let notices = notices_path();
+                let resp = ui
+                    .add_enabled(notices.is_some(), egui::Link::new("서드파티 라이선스"))
+                    .on_hover_text(NOTICES_FILE)
+                    .on_disabled_hover_text(format!("실행 파일 옆에 {NOTICES_FILE}이 없습니다."));
+                if resp.clicked()
+                    && let Some(p) = notices
+                    && let Err(e) = open_file(p)
+                {
+                    self.status = Some((false, format!("{NOTICES_FILE}을 열지 못했습니다: {e}")));
+                }
                 ui.add_space(6.0);
                 ui.hyperlink_to("RouteWorker 제품 페이지", PRODUCT_URL);
                 ui.hyperlink_to("dhplab.com", WEBSITE_URL);
@@ -2345,5 +2401,23 @@ mod tests {
         assert!(form.build(interfaces, PersistentMode::Registry).is_err());
         form.gateway = "10.123.1.254".into();
         assert!(form.build(interfaces, PersistentMode::Registry).is_ok());
+    }
+
+    /// 고지 파일은 실행 파일 옆을 먼저 보고, Linux 만 `bin/..` 아래 doc 폴더를 더 본다.
+    #[test]
+    fn notices_are_looked_up_next_to_the_program() {
+        let dir = Path::new("prog");
+        let c = notices_candidates(dir);
+        assert_eq!(c[0], dir.join("THIRD_PARTY_LICENSES.html"));
+        assert_eq!(c.len(), if cfg!(target_os = "linux") { 2 } else { 1 });
+    }
+
+    /// Linux doc 폴더 후보가 .deb 에 고지를 넣는 곳(Cargo.toml `[package.metadata.deb]`)과 같다.
+    #[test]
+    fn notices_name_matches_the_deb_assets() {
+        let manifest = include_str!("../Cargo.toml");
+        assert!(manifest.contains(&format!(
+            "[\"dist/licenses/{NOTICES_FILE}\", \"usr/share/doc/routeworker/\""
+        )));
     }
 }

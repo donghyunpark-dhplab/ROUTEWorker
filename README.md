@@ -53,6 +53,9 @@ cargo build --release    # target\release\routeworker.exe
 cargo test               # 관리자 권한 불필요
 ```
 
+이 저장소는 공개 저장소라 commit·push 전에 `node tools/check-public.mjs`로 로컬 경로·계정 이름·로컬 의존성이 들어가지 않았는지 봅니다
+("0 findings"여야 합니다). Windows 릴리스 절차(서드파티 라이선스 고지, 빌드 경로 가리기 포함)는 [AGENTS.md](AGENTS.md)에 있습니다.
+
 Linux 배포 파일(.deb, AppImage)은 Ubuntu/Debian x86_64 PC에서 만듭니다. 필요한 도구는 스크립트 머리말에 적혀 있습니다.
 
 ```bash
@@ -76,6 +79,7 @@ cargo-zigbuild로 glibc 2.35 기준으로 링크하므로 빌드 PC의 배포판
 | `src/bin/routeworker-helper.rs` | Linux 편집 도우미 (root 로 실행, 라우트 추가·교체·삭제만) |
 | `installer/build-linux.sh`, `packaging/linux/` | Linux .deb·AppImage 만들기, polkit 정책, 메뉴 항목 |
 | `tools/capture.ps1` | 앱 창 캡처 (UI 확인용 개발 도구) |
+| `tools/check-public.mjs` | 공개 저장소 검사 (commit·push 전, Node) |
 
 설계 결정과 개발 메모는 [AGENTS.md](AGENTS.md)에 있습니다.
 
