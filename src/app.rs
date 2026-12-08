@@ -4519,21 +4519,54 @@ mod tests {
                         let mut app = test_app(&ctx, linux, mode);
                         open(&mut app);
                         let mut drawn = None;
+                        let mut out = None;
                         for _ in 0..6 {
-                            pass_at(&ctx, size, |ui| {
+                            out = Some(pass_at(&ctx, size, |ui| {
                                 let c = ui.ctx().clone();
                                 drawn = app
                                     .about_dialog(&c)
                                     .or_else(|| app.settings_dialog(&c))
                                     .or_else(|| app.form_dialog(&c))
                                     .or_else(|| app.confirm_dialog(&c));
-                            });
+                            }));
                         }
                         let d = drawn.unwrap_or_else(|| panic!("{case}: open"));
                         let w = d.window;
                         let at = format!("{lang:?} {size:?} x{scale} {case}");
                         let margin = worker_ui::dialog::DIALOG_SCREEN_MARGIN;
                         let tol = 0.5;
+                        // 실제로 그려진 글자 도형은 (자른 영역과 겹친 보이는 부분이) 앱 창 가장자리에서 12 안쪽이다.
+                        // 창의 rect 만 재면 내용이 창 밖에 그려지는 것을 놓친다.
+                        let inside = Rect::from_min_max(
+                            egui::pos2(margin - tol, margin - tol),
+                            egui::pos2(size.x - margin + tol, size.y - margin + tol),
+                        );
+                        let mut texts = 0;
+                        for clipped in &out.expect("a pass").shapes {
+                            let mut flat = Vec::new();
+                            let mut stack = vec![&clipped.shape];
+                            while let Some(shape) = stack.pop() {
+                                match shape {
+                                    egui::Shape::Vec(v) => stack.extend(v),
+                                    other => flat.push(other),
+                                }
+                            }
+                            for shape in flat {
+                                if let egui::Shape::Text(text) = shape {
+                                    let seen =
+                                        text.visual_bounding_rect().intersect(clipped.clip_rect);
+                                    if seen.is_positive() {
+                                        texts += 1;
+                                        assert!(
+                                            inside.contains_rect(seen),
+                                            "{at}: text {:?} is drawn at {seen:?} outside the app window with {margin} around",
+                                            text.galley.text()
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        assert!(texts > 0, "{at}: no text was drawn");
                         assert!(
                             w.top() >= margin - tol
                                 && w.bottom() <= size.y - margin + tol
