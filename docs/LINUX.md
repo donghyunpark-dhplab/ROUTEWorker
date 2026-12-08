@@ -205,9 +205,10 @@ Windows 판의 화면과 규칙은 그대로 두고, 라우팅을 다루는 부�
 - **구현된 모양(4단계)**:
   - `installer/build-linux.sh`(인자 없으면 .deb + AppImage, `--deb` 면 .deb 만) → `dist/RouteWorker-<버전>-linux-x64.deb`, `dist/RouteWorker-<버전>-linux-x64.AppImage`. 두 바이너리 모두 glibc 2.35 이하 요구를 검사하고,
     `HELPER_PATH` 와 정책의 `exec.path` 가 같은지, .deb 안의 도우미가 root 소유 0755 인지 확인한다.
+  - 빌드 PC 경로 가리기(0.4.0 부터): 스크립트가 `RUSTFLAGS`(`--remap-path-prefix`)·`CFLAGS`(`-ffile-prefix-map`)를 스스로 걸고, 바이너리·.deb·AppDir 에 계정 이름·`$HOME`·`/home/` 이 남으면 실패한다. 의존성은 `cargo fetch --locked` 로 한 번 받고 나머지 cargo 는 `--frozen`. 절차는 AGENTS.md "Linux 릴리스 만들기".
   - .deb: `/usr/bin/routeworker`, `/usr/lib/routeworker/routeworker-helper`, `/usr/share/polkit-1/actions/com.dhplab.routeworker.policy`,
     `com.dhplab.routeworker.desktop`·`.metainfo.xml`, hicolor 아이콘(256 PNG, SVG), `/usr/share/doc/routeworker/`(copyright, LICENSE,
-    LICENSE-lucide.txt, THIRD_PARTY_LICENSES.html). postinst 는 없다(polkitd 가 actions 폴더를 스스로 다시 읽는다, 22.04·24.04 에서 확인).
+    LICENSE-lucide.txt, THIRD-PARTY-NOTICES.txt; 고지는 저장소에 커밋한 파일이고 AppImage 의 `usr/share/doc/routeworker/` 에도 같이 들어간다). postinst 는 없다(polkitd 가 actions 폴더를 스스로 다시 읽는다, 22.04·24.04 에서 확인).
   - Depends: `$auto` + dlopen 하는 것(fontconfig, xkbcommon(-x11), X11·X11-xcb·Xcursor·Xi, wayland-client·cursor·egl, EGL, GL) + `pkexec | policykit-1`.
     Recommends `fonts-noto-cjk`. **NetworkManager 는 Suggests 에만** 둔다(Recommends 는 apt 가 기본 설치하므로 systemd-networkd PC 에서 NM 이 네트워크를 가져갈 수 있다).
   - X11 WM_CLASS 는 `"", "com.dhplab.routeworker"`(winit 이 app_id 를 class 로 넣음) → `.desktop` 의 `StartupWMClass=com.dhplab.routeworker`.

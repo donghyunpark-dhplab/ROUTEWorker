@@ -46,8 +46,8 @@
  *   (over the content with CR removed, so CRLF checkouts verify too). A missing folder means no entries.
  *   Entries the graph no longer uses are reported as stale (warning).
  *
- * Policy: the licences of `accepted` in about.toml (RouteWorker's licence policy; build-linux.sh still uses
- * it with cargo-about): MIT, MIT-0, 0BSD, Apache-2.0 (also WITH LLVM-exception), BSD-2-Clause, BSD-3-Clause,
+ * Policy: the accepted licences are the allow-list in this file (ALLOWED_LIST below, RouteWorker's licence
+ * policy): MIT, MIT-0, 0BSD, Apache-2.0 (also WITH LLVM-exception), BSD-2-Clause, BSD-3-Clause,
  * ISC, Zlib, BSL-1.0, Unicode-3.0, Unicode-DFS-2016, CC0-1.0, OFL-1.1, Ubuntu-font-1.0, Bitstream-Vera,
  * LicenseRef-UFL-1.0 (the last four are licences of egui's default fonts). Everything else, including a
  * missing licence or another licence exception, is forbidden. SPDX OR: pick an allowed alternative; AND:
@@ -124,7 +124,7 @@ const APP = {
 
 // ───────────────────────────── policy ─────────────────────────────
 
-/** Allowed SPDX identifiers (about.toml `accepted`). Keys are lower-case for case-insensitive lookup. */
+/** Allowed SPDX identifiers (the accepted-licence list of this file's policy). Keys are lower-case for case-insensitive lookup. */
 const ALLOWED_LIST = [
   "MIT",
   "MIT-0",
@@ -144,7 +144,7 @@ const ALLOWED_LIST = [
   "LicenseRef-UFL-1.0",
 ];
 const ALLOWED = new Map(ALLOWED_LIST.map((id) => [id.toLowerCase(), id]));
-/** Allowed licence exceptions, as `<id> WITH <exception>` (about.toml: Apache-2.0 WITH LLVM-exception). */
+/** Allowed licence exceptions, as `<id> WITH <exception>` (Apache-2.0 WITH LLVM-exception). */
 const ALLOWED_EXCEPTIONS = new Map([["apache-2.0", new Set(["llvm-exception"])]]);
 /** Allowed ids that need an extra manual look (conditions beyond "keep the notice"). */
 const REVIEW_IDS = new Set(["Unicode-3.0", "Unicode-DFS-2016", "OFL-1.1", "Ubuntu-font-1.0", "Bitstream-Vera", "LicenseRef-UFL-1.0"]);
@@ -716,7 +716,7 @@ function loadOverrides(invalid) {
     for (const k of ["kind", "component", "version", "spdx", "file", "sha256", "retrieved"]) if (!o[k]) errs.push(`manifest field "${k}" missing`);
     if (!o.source?.url) errs.push("manifest field source.url missing");
     if (o.source?.type === "upstream-repository" && !o.source.commit) errs.push("upstream-repository source without commit");
-    if (o.spdx && allowedId(o.spdx) !== o.spdx) errs.push(`spdx "${o.spdx}" is not an allowed licence id (about.toml accepted)`);
+    if (o.spdx && allowedId(o.spdx) !== o.spdx) errs.push(`spdx "${o.spdx}" is not an allowed licence id (not in the accepted list of this script)`);
     if (o.file && o.file !== `${o.component}-${o.version}.${o.spdx}.txt`) errs.push(`file name must be ${o.component}-${o.version}.${o.spdx}.txt`);
     const abs = o.file ? path.join(OVERRIDE_DIR, o.file) : null;
     let text = null;
@@ -790,11 +790,11 @@ function loadEmbedded(invalid, meta) {
     if (errs.length === 0) {
       try {
         const r = evaluate(parseSpdx(a.declared), () => true);
-        if (!r.ok) errs.push(`declared licence ${a.declared} is not allowed (about.toml accepted)`);
+        if (!r.ok) errs.push(`declared licence ${a.declared} is not allowed (not in the accepted list of this script)`);
       } catch (err) {
         errs.push(`declared licence ${JSON.stringify(a.declared)}: ${err.message}`);
       }
-      for (const id of a.licenseTextIds) if (allowedId(id) !== id) errs.push(`licence id "${id}" is not an allowed licence id (about.toml accepted)`);
+      for (const id of a.licenseTextIds) if (allowedId(id) !== id) errs.push(`licence id "${id}" is not an allowed licence id (not in the accepted list of this script)`);
       const abs = path.join(EMBEDDED_DIR, a.licenseFile);
       if (!existsSync(abs)) errs.push(`${rel(abs)} does not exist`);
       else if (textSha256(abs) !== a.licenseSha256) errs.push(`${rel(abs)}: sha256 differs from the manifest (file changed after verification?)`);
@@ -862,7 +862,7 @@ function loadAdditional(invalid) {
     for (const k of ["kind", "component", "version", "spdx", "covers", "file", "sha256", "retrieved", "note"]) if (!o[k]) errs.push(`manifest field "${k}" missing`);
     if (!o.source?.url) errs.push("manifest field source.url missing");
     if (o.source?.type !== "upstream-repository" || !o.source.commit) errs.push("source must be an upstream-repository with a commit");
-    if (o.spdx && allowedId(o.spdx) !== o.spdx) errs.push(`spdx "${o.spdx}" is not an allowed licence id (about.toml accepted)`);
+    if (o.spdx && allowedId(o.spdx) !== o.spdx) errs.push(`spdx "${o.spdx}" is not an allowed licence id (not in the accepted list of this script)`);
     if (o.file && o.file !== `${o.component}-${o.version}.${o.spdx}.txt`) errs.push(`file name must be ${o.component}-${o.version}.${o.spdx}.txt`);
     const abs = o.file ? path.join(ADDITIONAL_DIR, o.file) : null;
     let text = null;
