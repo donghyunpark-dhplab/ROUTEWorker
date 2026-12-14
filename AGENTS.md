@@ -6,7 +6,7 @@ Windows 라우팅 테이블을 GUI로 조회·설정하는 Rust 프로그램. �
 ## 한눈에 보기
 
 - 언어/툴체인: Rust (edition 2024), `stable-x86_64-pc-windows-msvc`
-- GUI: `eframe`/`egui` 0.37 + `egui_extras`(테이블) + Worker 시리즈 공용 UI 크레이트 `worker-ui` 0.2.0(공개 WorkerUI 저장소의 커밋을 `rev` 로 고정, 0.4.0 부터). 렌더러는 Windows wgpu, Linux glow. eframe 기본 기능은 두 OS 모두 끄고 적는다(`default_fonts`·`system_fonts` 없음).
+- GUI: `eframe`/`egui` 0.37 + `egui_extras`(테이블) + Worker 시리즈 공용 UI 크레이트 `worker-ui` 0.4.0(공개 WorkerUI 저장소의 커밋을 `rev` 로 고정, 0.4.0 부터). 렌더러는 Windows wgpu, Linux glow. eframe 기본 기능은 두 OS 모두 끄고 적는다(`default_fonts`·`system_fonts` 없음).
 - Windows API: `windows` 0.62 (IP Helper), `windows-registry` 0.100
 - UI 문구: 한국어·영어 사전(`src/i18n`). 글꼴은 `worker_ui::fonts::install` 이 OS 글꼴 파일(Windows Segoe UI·맑은 고딕·Consolas, Linux Noto Sans CJK KR·DejaVu)을 직접 읽는다. 테마와 강조색(SockWorker 파랑)은 `src/theme.rs`.
 
@@ -312,6 +312,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\capture.ps1 `
   그 인스턴스는 이후 클릭도 계속 무시했으므로 새로 띄울 것.
   이동·누름·뗌을 **쉬지 않고 연달아** `PostMessage`하면 동작했다 (egui가 같은 프레임의 터치 탭처럼 처리).
   `capture.ps1`에는 아직 반영하지 않았다.
+- 테마 지정(캡처·시험용): 환경 변수 `ROUTEWORKER_THEME=light|dark` 로 시스템 설정 대신 그 테마로 연다(없거나 다른 값이면 시스템을 따른다). 사용자 기능이 아니라 README 에는 적지 않는다.
 - 클릭에 기대지 않는 가장 확실한 방법: 원하는 대화 상자/선택 상태를 `App::new`에서 코드로 만들고 캡처한 뒤 원복.
 - 관리자 전용 버튼/대화 상자를 보려면 `App::new`의 `elevated`를 잠깐 `true`로 바꿔 확인하고 **반드시 원복**한다
   (실제 API 호출은 권한이 없으면 거부되므로 시스템은 바뀌지 않는다).
