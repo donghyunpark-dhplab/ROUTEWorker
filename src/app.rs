@@ -5021,4 +5021,160 @@ mod tests {
             }
         }
     }
+
+    // ---- RULES 6 (종이 느낌) 시험 ----
+
+    /// 글자 도형의 (글, 실제 글자색, 글꼴 종류): 구역에 색을 따로 정하지 않았으면 도형의 기본색이다.
+    fn text_runs(out: &egui::FullOutput) -> Vec<(String, egui::Color32, egui::FontFamily)> {
+        let mut found = Vec::new();
+        for s in shapes(out) {
+            if let egui::Shape::Text(t) = s {
+                for section in &t.galley.job.sections {
+                    let color = if section.format.color == egui::Color32::PLACEHOLDER {
+                        t.override_text_color.unwrap_or(t.fallback_color)
+                    } else {
+                        section.format.color
+                    };
+                    found.push((
+                        t.galley.job.text[section.byte_range.start.0..section.byte_range.end.0]
+                            .to_owned(),
+                        color,
+                        section.format.font_id.family.clone(),
+                    ));
+                }
+            }
+        }
+        found
+    }
+
+    /// 창이 열려 있는 동안 가림막이 뒤를 어둡게 하는 유일한 것이다: 큰 사각형 가운데 가림막 색은 하나이고 나머지(판 바탕)는
+    /// 모두 불투명이다. 뿌리 `Ui` 를 끄면 판 바탕이 반투명이 되어 이 시험이 깨진다. 밝은·어두운 테마.
+    #[test]
+    fn the_scrim_is_the_only_shade_behind_an_open_card() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            for settings in [false, true] {
+                let ctx = screen_ctx();
+                ctx.set_theme(theme);
+                let mut app = test_app(&ctx, false, PersistentMode::Registry);
+                if settings {
+                    app.settings_open = true;
+                } else {
+                    app.about_open = true;
+                }
+                let mut out = None;
+                // 가림막이 다 나타날 만큼 여러 번.
+                for _ in 0..60 {
+                    out = Some(pass_at(&ctx, egui::vec2(1200.0, 760.0), |ui| app.show(ui)));
+                }
+                let large: Vec<egui::Color32> = shapes(&out.unwrap())
+                    .into_iter()
+                    .filter_map(|s| match s {
+                        egui::Shape::Rect(r)
+                            if r.rect.width() >= 1000.0 && r.rect.height() >= 30.0 =>
+                        {
+                            Some(r.fill)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let scrim = worker_ui::card::scrim_color(&ctx);
+                let at = format!("{theme:?} settings {settings}: {large:?}");
+                assert_eq!(large.iter().filter(|c| **c == scrim).count(), 1, "{at}");
+                let panels: Vec<_> = large.iter().filter(|c| **c != scrim).collect();
+                assert!(panels.len() >= 3, "toolbar, status bar, table area: {at}");
+                // 완전히 투명한 칠(표 영역의 덮개)은 어둡게 하지 않는다. 나머지 판 바탕은 모두 불투명이다.
+                let panels: Vec<_> = panels.into_iter().filter(|c| c.a() != 0).collect();
+                assert!(panels.len() >= 3, "toolbar, status bar, table area: {at}");
+                assert!(panels.iter().all(|c| c.a() == 255), "opaque panels: {at}");
+            }
+        }
+    }
+
+    /// 표의 값은 강한 글자색이고 이름표(머리)·본문은 아니다. 연결이 끊긴 인터페이스의 행은 흐린 글 그대로다.
+    /// 버튼 글은 굵은(Semibold) 글꼴이고 표 값은 보통 굵기다.
+    #[test]
+    fn table_values_are_strong_and_button_labels_semibold() {
+        let semibold = egui::FontFamily::Name(worker_ui::fonts::SEMIBOLD_FAMILY.into());
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = screen_ctx();
+            ctx.set_theme(theme);
+            let strong = ctx.style_of(theme).visuals.strong_text_color();
+            let weak = ctx.style_of(theme).visuals.weak_text_color();
+            let mut app = test_app(&ctx, false, PersistentMode::Registry);
+            // 두 번째 인터페이스의 라우트(메트릭 열의 값)는 연결이 끊긴 행으로 보이게 한다.
+            app.interfaces[1].connected = false;
+            app.show_disconnected = true;
+            let mut out = None;
+            for _ in 0..6 {
+                out = Some(pass(&ctx, |ui| app.show(ui)));
+            }
+            let runs = text_runs(&out.unwrap());
+            let find = |text: &str| {
+                runs.iter()
+                    .find(|(t, ..)| t.contains(text))
+                    .unwrap_or_else(|| panic!("{theme:?}: no text {text:?}"))
+            };
+            // 연결된 행의 값.
+            assert_eq!(find("198.51.100.0").1, strong, "{theme:?}: value");
+            assert_ne!(find("198.51.100.0").2, semibold, "{theme:?}: value weight");
+            // 끊긴 인터페이스의 행.
+            assert_eq!(find("2001:db8::").1, weak, "{theme:?}: disconnected value");
+            // 버튼 글: 굵은 글꼴.
+            for key in [
+                "toolbar.btn_refresh",
+                "toolbar.btn_new_route",
+                "toolbar.btn_settings",
+                "toolbar.btn_about",
+            ] {
+                assert_eq!(find(t(key)).2, semibold, "{theme:?}: {key}");
+            }
+        }
+    }
+
+    /// 연결이 끊긴 인터페이스의 행 글(흐린 글)은 표의 바탕(판 바탕, 줄무늬 행)과 4.5:1 이상이다 (1.4.3). 두 테마.
+    /// (선택한 행의 옅은 바탕 위는 밝은 테마에서 4.44 라 따로 두지 않는다: 소유자 확인 거리.)
+    #[test]
+    fn disconnected_rows_keep_their_contrast() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = screen_ctx();
+            let v = ctx.style_of(theme).visuals.clone();
+            let pal = worker_ui::theme::palette(&v, theme::ROUTE_ACCENT);
+            let stripe = pal.surface.blend(v.faint_bg_color);
+            for (name, bg) in [("surface", pal.surface), ("stripe", stripe)] {
+                let ratio = contrast_ratio(v.weak_text_color(), bg);
+                assert!(ratio >= 4.5, "{theme:?} {name}: {ratio:.2}");
+            }
+        }
+    }
+
+    /// 도구 줄·상태 줄 띠의 높이: 상태 줄은 한 줄 글 + 위아래 여백(STATUS_HEIGHT), 도구 줄은 두 줄(버튼 줄과 필터 줄)이고
+    /// 그 높이는 필터 줄의 검색 칸(34)을 포함한다.
+    #[test]
+    fn the_bands_keep_their_heights() {
+        let ctx = screen_ctx();
+        let mut app = test_app(&ctx, false, PersistentMode::Registry);
+        let size = egui::vec2(1080.0, 640.0);
+        let mut out = None;
+        for _ in 0..4 {
+            out = Some(pass_at(&ctx, size, |ui| app.show(ui)));
+        }
+        let (mut toolbar, mut status) = (0.0_f32, 0.0_f32);
+        for s in shapes(&out.unwrap()) {
+            if let egui::Shape::Rect(r) = s
+                && r.rect.width() >= size.x - 1.0
+            {
+                if r.rect.min.y < 1.0 && r.rect.height() < 300.0 {
+                    toolbar = r.rect.height();
+                } else if r.rect.min.y > size.y * 0.7 {
+                    status = r.rect.height();
+                }
+            }
+        }
+        assert!(
+            (status - worker_ui::theme::STATUS_HEIGHT).abs() <= 1.0,
+            "status band {status}"
+        );
+        // 두 줄: 띠 여백 2×8 + 버튼 줄 30 + 필터 줄 34 + 줄 사이.
+        assert!((toolbar - 89.0).abs() <= 1.0, "toolbar band {toolbar}");
+    }
 }
