@@ -41,6 +41,13 @@ pub const THEME_ENV: &str = "ROUTEWORKER_THEME";
 pub fn apply(ctx: &egui::Context) {
     let env = std::env::var(THEME_ENV).ok();
     worker_ui::theme::apply(ctx, preference(env.as_deref()), ROUTE_ACCENT);
+    // 링크(정보 창): egui 기본 하늘색은 흰 카드 위에서 흐리므로 강조색의 글자용 색.
+    for (theme, color) in [
+        (egui::Theme::Light, ROUTE_ACCENT.text.light),
+        (egui::Theme::Dark, ROUTE_ACCENT.text.dark),
+    ] {
+        ctx.style_mut_of(theme, |s| s.visuals.hyperlink_color = color);
+    }
 }
 
 /// 환경 변수 값 → 테마 설정: `light`·`dark`(대소문자 무시) 외에는 시스템.

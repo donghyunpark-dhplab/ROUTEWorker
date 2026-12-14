@@ -6,7 +6,7 @@
 /// 앱 이름 (창 제목, 정보 창 제목, 사전 문구의 `{app}`).
 pub const APP_NAME: &str = "RouteWorker";
 /// 정보 창의 저작권 (게시자 DHPLab Consulting 을 담는다).
-pub const COPYRIGHT: &str = "Copyright (c) 2026 DHPLab Consulting";
+pub const COPYRIGHT: &str = "© 2026 DHPLab Consulting";
 /// 회사 사이트 링크의 글자.
 pub const WEBSITE_LABEL: &str = "dhplab.com";
 

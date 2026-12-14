@@ -1905,6 +1905,8 @@ impl App {
         let hint = self.no_edit_hint();
         let modifiers = ui.input(|i| i.modifiers);
         let selection = RowSelection::of(ui);
+        // 끊긴 행의 흐린 글은 선택한 행의 옅은 바탕 위에서 4.5:1 에 못 미치므로(밝은 테마 4.44) 선택한 끊긴 행은 보통 글자색.
+        let normal = palette_of(ui).text_normal;
 
         table_hscroll(ui, "routeworker_active", &cols, |ui| {
             ui.scope(|ui| {
@@ -1941,7 +1943,11 @@ impl App {
                                     value = value.monospace();
                                 }
                                 if !cells.connected {
-                                    value = value.weak();
+                                    value = if selected {
+                                        value.color(normal)
+                                    } else {
+                                        value.weak()
+                                    };
                                 }
                                 value
                             };
@@ -5174,7 +5180,7 @@ mod tests {
     }
 
     /// 연결이 끊긴 인터페이스의 행 글(흐린 글)은 표의 바탕(판 바탕, 줄무늬 행)과 4.5:1 이상이다 (1.4.3). 두 테마.
-    /// (선택한 행의 옅은 바탕 위는 밝은 테마에서 4.44 라 따로 두지 않는다: 소유자 확인 거리.)
+    /// 선택한 끊긴 행은 보통 글자색이라 선택 바탕 위에서도 4.5:1 이상이다. 정보 창 링크 색도 카드 위에서 4.5:1 이상.
     #[test]
     fn disconnected_rows_keep_their_contrast() {
         for theme in [egui::Theme::Light, egui::Theme::Dark] {
@@ -5186,6 +5192,13 @@ mod tests {
                 let ratio = contrast_ratio(v.weak_text_color(), bg);
                 assert!(ratio >= 4.5, "{theme:?} {name}: {ratio:.2}");
             }
+            let selected = pal.accent_soft;
+            let ratio = contrast_ratio(pal.text_normal, selected);
+            println!("{theme:?} selected disconnected {ratio:.2}");
+            assert!(ratio >= 4.5, "{theme:?} selected: {ratio:.2}");
+            let link = contrast_ratio(v.hyperlink_color, pal.surface);
+            println!("{theme:?} link on card {link:.2}");
+            assert!(link >= 4.5, "{theme:?} link: {link:.2}");
         }
     }
 
