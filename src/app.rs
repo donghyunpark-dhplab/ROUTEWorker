@@ -67,6 +67,10 @@ const NM_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 /// 작업이 이보다 오래 걸리면 인증 창을 기다리는 것으로 본다 (도우미·NM 쓰기 자체는 1초 안에 끝난다).
 const AUTH_WAIT_AFTER: Duration = Duration::from_secs(1);
 const ROW_HEIGHT: f32 = worker_ui::table::ROW_HEIGHT;
+/// 행마다 [삭제] 버튼이 있는 영구 표의 행 높이: 이웃 행 버튼 사이를 6 띄운다 (`ROW_BUTTON_HEIGHT` + 6).
+const BUTTON_ROW_HEIGHT: f32 = 32.0;
+/// 영구 표 행 안의 [삭제] 버튼 높이.
+const ROW_BUTTON_HEIGHT: f32 = 26.0;
 
 /// 대화 창 내용의 폭 (창마다 하나, 내용·언어에 따라 바뀌지 않는다, RULES WIN-2).
 const FORM_W: f32 = 460.0;
@@ -2223,7 +2227,7 @@ impl App {
                         }
                     })
                     .body(|body| {
-                        body.rows(ROW_HEIGHT, self.persistent.len(), |mut row| {
+                        body.rows(BUTTON_ROW_HEIGHT, self.persistent.len(), |mut row| {
                             let p = &self.persistent[row.index()];
                             let active = self.routes.iter().any(|r| {
                                 r.dest == IpAddr::V4(p.dest)
@@ -2382,7 +2386,7 @@ impl App {
                                     }
                                 })
                                 .body(|body| {
-                                    body.rows(ROW_HEIGHT, group.entries.len(), |mut row| {
+                                    body.rows(BUTTON_ROW_HEIGHT, group.entries.len(), |mut row| {
                                         let e = &group.entries[row.index()];
                                         let active = self
                                             .routes
@@ -3180,9 +3184,9 @@ fn data_cell(ui: &mut egui::Ui) {
     ui.visuals_mut().widgets.noninteractive.fg_stroke.color = strong;
 }
 
-/// 고정폭 글꼴의 글자는 줄 상자 안에서 보통 글꼴보다 위로 앉는다(Consolas 는 약 3px): 같은 행의 두 글꼴이 가운데 줄이
-/// 어긋나 보인다 (LOG-6). 두 글꼴의 숫자 모양(잉크) 가운데가 줄 상자 가운데에서 떨어진 차이만큼 고정폭 칸을 아래로
-/// 내려 맞춘다 (정수 픽셀). 글꼴마다 다른 값이라 지금 쓰는 글꼴로 잰다.
+/// 고정폭 글꼴의 글자는 줄 상자 안에서 보통 글꼴과 다른 높이에 앉는다(Consolas 는 약 3px 위, Linux 는 1.5px 아래): 같은 행의 두 글꼴이 가운데 줄이
+/// 어긋나 보인다 (LOG-6). 두 글꼴의 숫자 모양(잉크) 가운데가 줄 상자 가운데에서 떨어진 차이만큼 고정폭 칸을 아래나 위로
+/// 옮겨 맞춘다 (정수 픽셀). 글꼴마다 다른 값이라 지금 쓰는 글꼴로 잰다.
 fn mono_drop(ui: &egui::Ui) -> f32 {
     let ink_offset = |font: egui::FontId| -> f32 {
         ui.fonts_mut(|f| {
@@ -3195,10 +3199,10 @@ fn mono_drop(ui: &egui::Ui) -> f32 {
     };
     let plain = ink_offset(TextStyle::Body.resolve(ui.style()));
     let mono = ink_offset(TextStyle::Monospace.resolve(ui.style()));
-    (plain - mono).round().clamp(0.0, 6.0)
+    (plain - mono).round().clamp(-6.0, 6.0)
 }
 
-/// 고정폭 값 하나를 `mono_drop` 만큼 내려 그린다 (칸 안의 가운데 맞춤은 그대로).
+/// 고정폭 값 하나를 `mono_drop` 만큼 옮겨 그린다(글꼴에 따라 아래나 위로) (칸 안의 가운데 맞춤은 그대로).
 fn mono_cell<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let rect = ui.max_rect().translate(egui::vec2(0.0, mono_drop(ui)));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()));
@@ -3447,11 +3451,11 @@ fn paint_cell_selection(
 /// 영구 표의 삭제 버튼. 막혔으면 까닭(`locked`, 없으면 `hint`)을 툴팁으로 보인다 (BTN-4). 눌렸는지 돌려준다.
 fn delete_button(ui: &mut egui::Ui, can_edit: bool, locked: Option<&str>, hint: &str) -> bool {
     let job = icon_label(ui, Icon::Trash, ICON_SMALL, t("common.btn_delete"));
-    // 표 행(24)보다 크면 행이 늘어난다 (LOG-6): 버튼을 행 높이에 맞춘다.
+    // 버튼이 든 표의 행(32) 안에서 26: 이웃 행 버튼 사이가 6 떨어진다.
     ui.scope(|ui| {
         let line = ui.text_style_height(&TextStyle::Button);
-        ui.spacing_mut().button_padding.y = ((ROW_HEIGHT - line) / 2.0).floor().max(0.0);
-        ui.spacing_mut().interact_size.y = ROW_HEIGHT;
+        ui.spacing_mut().button_padding.y = ((ROW_BUTTON_HEIGHT - line) / 2.0).floor().max(0.0);
+        ui.spacing_mut().interact_size.y = ROW_BUTTON_HEIGHT;
         ui.add_enabled(can_edit && locked.is_none(), egui::Button::new(job))
             .on_disabled_hover_text(locked.unwrap_or(hint))
             .clicked()
@@ -5229,8 +5233,10 @@ mod tests {
             (status - worker_ui::theme::STATUS_HEIGHT).abs() <= 1.0,
             "status band {status}"
         );
-        // 두 줄: 띠 여백 2×8 + 버튼 줄 30 + 필터 줄 34 + 줄 사이.
-        assert!((toolbar - 89.0).abs() <= 1.0, "toolbar band {toolbar}");
+        // 두 줄: 띠 여백 2×8 + 버튼 줄 30 + 필터 줄 34 + 줄 사이. 줄 사이는 글꼴의 줄 높이를 따르므로 OS 마다 다르다:
+        // Windows(Segoe UI·맑은 고딕) 89, Linux(Noto Sans CJK) 90.5 (크대리 Linux 시험).
+        let expected = if cfg!(windows) { 89.0 } else { 90.5 };
+        assert!((toolbar - expected).abs() <= 0.6, "toolbar band {toolbar}");
     }
 
     /// 표 행: 쌓는 간격은 정확히 24 (행 사이 틈 없음, LOG-6), 같은 행의 고정폭·보통 글꼴 칸은 세로 가운데가 같다.
@@ -5274,21 +5280,50 @@ mod tests {
                 let mono = 0;
                 let rows = d.values[mono].len();
                 assert!(rows >= 5, "{name}: {rows} rows");
+                // 활성 표는 24, 행마다 [삭제] 버튼이 있는 영구 표는 32 (버튼 26, 이웃 버튼 사이 6).
+                let want = if name == "active" {
+                    ROW_HEIGHT
+                } else {
+                    BUTTON_ROW_HEIGHT
+                };
                 for r in 1..rows {
                     let pitch = d.values[mono][r].center().y - d.values[mono][r - 1].center().y;
                     assert!(
-                        (pitch - ROW_HEIGHT).abs() < 0.6,
+                        (pitch - want).abs() < 0.6,
                         "{name} linux {linux}: pitch {pitch}"
                     );
                 }
-                // 같은 행의 두 글꼴의 글자 모양(잉크) 가운데 (표 머리 아래의 숫자 든 글만).
+                if name != "active" {
+                    let mut buttons: Vec<Rect> = shapes(&out)
+                        .into_iter()
+                        .filter_map(|s| match s {
+                            egui::Shape::Rect(r)
+                                if (r.rect.height() - ROW_BUTTON_HEIGHT).abs() < 1.0
+                                    && r.rect.width() > 30.0 =>
+                            {
+                                Some(r.rect)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    buttons.sort_by(|a, b| a.top().total_cmp(&b.top()));
+                    assert!(buttons.len() >= 5, "{name}: {} buttons", buttons.len());
+                    for w in buttons.windows(2) {
+                        let gap = w[1].top() - w[0].bottom();
+                        assert!(gap >= 6.0 - 0.01, "{name}: buttons {gap} apart");
+                    }
+                }
+                // 같은 행의 두 글꼴의 글자 모양(잉크) 가운데 (표 머리 아래의 숫자와 점만으로 된 글: 넷마스크, 메트릭).
+                // "/"·":" 는 줄 아래로 내려가 잉크 가운데를 끌어내리므로 뺀다 (Linux Noto 에서 1.5 로 잘못 잼).
                 let body_top = d.headings[0].bottom();
                 let mut inks = Vec::new();
                 for s in shapes(&out) {
                     if let egui::Shape::Text(t) = s {
                         let fam = t.galley.job.sections[0].format.font_id.family.clone();
                         let row = t.galley.rect.translate(t.pos.to_vec2());
-                        let digits = t.galley.text().chars().any(|c| c.is_ascii_digit());
+                        let text = t.galley.text();
+                        let digits = !text.is_empty()
+                            && text.chars().all(|c| c.is_ascii_digit() || c == '.');
                         if row.center().y > body_top + 3.0 && digits {
                             let mono = fam == egui::FontFamily::Monospace;
                             inks.push((mono, row.center().y, t.visual_bounding_rect().center().y));
