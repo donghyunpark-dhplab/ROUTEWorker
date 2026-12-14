@@ -878,7 +878,11 @@ fn keys_given_to_buttons_are_button_keys() {
                 continue;
             }
             let call = lit.calls.iter().any(|c| {
-                c.ends_with("Button::new") || c.ends_with(".button") || c.ends_with(".checkbox")
+                c.ends_with("Button::new")
+                    || c.ends_with(".button")
+                    || c.ends_with("widgets::button")
+                    || c.ends_with(".checkbox")
+                    || c.ends_with("widgets::checkbox")
             });
             if !call || not_buttons.contains(&lit.text.as_str()) {
                 continue;

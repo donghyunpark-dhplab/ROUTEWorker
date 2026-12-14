@@ -1,4 +1,4 @@
-//! egui 기반 UI. 부품·테마·글꼴은 Worker 시리즈 공용 크레이트 worker-ui 0.2.0 을 거친다 (RULES GEN-1):
+//! egui 기반 UI. 부품·테마·글꼴은 Worker 시리즈 공용 크레이트 worker-ui 0.4.0 을 거친다 (RULES GEN-1):
 //! 도구 줄(`toolbar`), 버튼·세그먼트·토글·안내 띠·폼 격자(`widgets`, `toggle_button`), 대화 창(`dialog`),
 //! 상태 줄(`status_bar`), 표 머리·열 폭·선택 행(`table`), 끊지 않는 값(`value`).
 
@@ -21,8 +21,8 @@ use worker_ui::toggle_button::{ToggleButton, toggle_button};
 use worker_ui::toolbar::{Block, toolbar};
 use worker_ui::value::unbroken_value;
 use worker_ui::widgets::{
-    Choice, FactsGrid, FormGrid, NoticeKind, notice_band, primary_button, segmented, term_label,
-    text_input,
+    self, Choice, FactsGrid, FormGrid, NoticeKind, notice_band, primary_button, segmented,
+    term_label, text_input,
 };
 
 use crate::i18n::{self, Lang, t, tf, tn};
@@ -66,13 +66,13 @@ const AUTO_REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 const NM_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 /// 작업이 이보다 오래 걸리면 인증 창을 기다리는 것으로 본다 (도우미·NM 쓰기 자체는 1초 안에 끝난다).
 const AUTH_WAIT_AFTER: Duration = Duration::from_secs(1);
-const ROW_HEIGHT: f32 = 24.0;
+const ROW_HEIGHT: f32 = worker_ui::table::ROW_HEIGHT;
 
 /// 대화 창 내용의 폭 (창마다 하나, 내용·언어에 따라 바뀌지 않는다, RULES WIN-2).
 const FORM_W: f32 = 460.0;
 const CONFIRM_W: f32 = 520.0;
 const ABOUT_W: f32 = 400.0;
-const SETTINGS_W: f32 = 360.0;
+const SETTINGS_W: f32 = worker_ui::card::MIN_CONTENT_WIDTH;
 /// 버튼 줄이 있는 대화 창의 묶음 사이 간격: 크레이트 `Dialog` 가 버튼 줄 위에 두는 8 과 같은 값
 /// (한 창 안에서는 한 값, RULES SPC-4 U-4. 묶음 안은 egui `item_spacing.y` 3).
 const DIALOG_GROUP_GAP: f32 = 8.0;
@@ -128,6 +128,8 @@ struct RouteForm {
     /// `None`이면 게이트웨이 기준으로 자동 선택.
     if_index: Option<u32>,
     metric: u32,
+    /// 메트릭 입력 칸의 글자 (칸은 입력 칸 모양이다). 숫자로 읽히면 `metric` 이 따라간다.
+    metric_text: String,
     persistent: bool,
     error: Option<Error>,
 }
@@ -141,6 +143,7 @@ impl RouteForm {
             gateway: String::new(),
             if_index: None,
             metric: 1,
+            metric_text: "1".to_owned(),
             persistent: false,
             error: None,
         }
@@ -161,6 +164,7 @@ impl RouteForm {
             },
             if_index: Some(route.if_index),
             metric: route.metric,
+            metric_text: route.metric.to_string(),
             persistent,
             error: None,
         }
@@ -1286,7 +1290,6 @@ impl App {
     /// - 권한 띠는 도구 줄 아래, 표 위다 (NTC-1 U-42). 해결 동작은 기본 버튼 하나다 (NTC-2).
     fn toolbar(&mut self, ui: &mut egui::Ui) -> ToolbarDrawn {
         let mut drawn = ToolbarDrawn::default();
-        ui.add_space(4.0);
         let mut left = vec![BarGroup::Refresh, BarGroup::Edit];
         // NetworkManager 가 없어 영구 라우트가 없어도 보기 세그먼트는 숨기지 않고 그 칸만 흐리게 둔다 (U-15).
         left.push(BarGroup::View);
@@ -1354,9 +1357,9 @@ impl App {
             });
             drawn.filter_bottom = slot.response.rect.bottom();
         }
-        ui.add_space(4.0);
 
         if !self.elevated {
+            ui.add_space(4.0);
             let banner = self.read_only_banner();
             let relaunch = self.caps.edit_mode == EditMode::RelaunchElevated;
             let mut restart = false;
@@ -1375,7 +1378,6 @@ impl App {
                     Err(e) => self.status = Some(Err(e)),
                 }
             }
-            ui.add_space(4.0);
         }
         drawn
     }
@@ -1430,15 +1432,13 @@ impl App {
             }
             BarGroup::Window => {
                 // [설정][정보] (SockWorker 와 같은 자리, 정보가 맨 끝).
-                let r = ui
-                    .button(t("toolbar.btn_settings"))
+                let r = widgets::button(ui, t("toolbar.btn_settings"))
                     .on_hover_text(tf("toolbar.settings_tip", &[("app", text::APP_NAME)]));
                 drawn.buttons.push(r.rect);
                 if r.clicked() {
                     self.settings_open = true;
                 }
-                let r = ui
-                    .button(t("toolbar.btn_about"))
+                let r = widgets::button(ui, t("toolbar.btn_about"))
                     .on_hover_text(tf("toolbar.about_tip", &[("app", text::APP_NAME)]));
                 drawn.buttons.push(r.rect);
                 if r.clicked() {
@@ -1557,9 +1557,10 @@ impl App {
                 let hint = icon_label(ui, Icon::Search, ICON_SMALL, t("filter.search_hint"));
                 // 크레이트 `toolbar` 는 묶음을 지난 프레임의 크기로 그려서 첫 프레임은 폭 0 이고, `TextEdit` 은
                 // 남은 폭에 맞춰 줄어 0 에 머문다. 칸 크기를 직접 정해 그 틀에서 빠져나온다.
+                let edit = egui::TextEdit::singleline(&mut self.search).hint_text(hint);
                 let r = ui.add_sized(
                     [SEARCH_W, ui.spacing().interact_size.y],
-                    egui::TextEdit::singleline(&mut self.search).hint_text(hint),
+                    widgets::text_edit(ui, edit, false),
                 );
                 drawn.items.push(r.rect);
             }
@@ -1912,7 +1913,7 @@ impl App {
                 let table =
                     table_builder(ui, "routeworker_active", &cols).sense(egui::Sense::click());
                 table
-                    .header(ROW_HEIGHT + 2.0, |mut header| {
+                    .header(worker_ui::table::HEADER_HEIGHT, |mut header| {
                         for i in 0..cols.len() {
                             header.col(|ui| {
                                 let r = cols.heads.cell(ui, i, Align::Min, &mut order);
@@ -1951,15 +1952,18 @@ impl App {
                                 }
                             };
                             row.col(|ui| {
+                                data_cell(ui);
                                 paint(ui, true);
                                 let r = unbroken_value(ui, cell(&cells.dest, true));
                                 drawn.values[0].push(r.rect);
                             });
                             row.col(|ui| {
+                                data_cell(ui);
                                 paint(ui, false);
                                 drawn.values[1].push(ui.label(cell(&cells.mask, true)).rect);
                             });
                             row.col(|ui| {
+                                data_cell(ui);
                                 paint(ui, false);
                                 let r = match &cells.gateway {
                                     GatewayCell::Address(a) => unbroken_value(ui, cell(a, true)),
@@ -1978,11 +1982,13 @@ impl App {
                                 drawn.values[2].push(r.rect);
                             });
                             row.col(|ui| {
+                                data_cell(ui);
                                 paint(ui, false);
                                 let r = unbroken_value(ui, cell(&cells.interface, false));
                                 drawn.values[3].push(r.rect);
                             });
                             row.col(|ui| {
+                                data_cell(ui);
                                 paint(ui, false);
                                 let r = ui.label(cell(&cells.metric, false));
                                 drawn.values[4].push(r.rect);
@@ -1991,6 +1997,7 @@ impl App {
                                 }
                             });
                             row.col(|ui| {
+                                data_cell(ui);
                                 paint(ui, false);
                                 let r = unbroken_value(ui, cell(&cells.kind, false));
                                 drawn.values[5].push(r.rect);
@@ -2001,6 +2008,7 @@ impl App {
                             });
                             if cols.len() > 6 {
                                 row.col(|ui| {
+                                    data_cell(ui);
                                     paint(ui, false);
                                     if cells.persistent {
                                         // 상태가 아니라 값이므로 상태색을 쓰지 않는다 (COL-1).
@@ -2085,6 +2093,8 @@ impl App {
         elevated: bool,
         hint: &str,
     ) -> Option<RowAction> {
+        // 메뉴 항목의 글은 보통 굵기다 (TXT-3).
+        widgets::menu_items(ui);
         let mut action = None;
         let in_selection = self.selected.contains(key);
         let count = if in_selection { self.selected.len() } else { 1 };
@@ -2192,7 +2202,7 @@ impl App {
         table_hscroll(ui, "routeworker_registry", &cols, |ui| {
             ui.scope(|ui| {
                 table_builder(ui, "routeworker_registry", &cols)
-                    .header(ROW_HEIGHT + 2.0, |mut header| {
+                    .header(worker_ui::table::HEADER_HEIGHT, |mut header| {
                         for i in 0..cols.len() {
                             header.col(|ui| {
                                 let r = cols.heads.cell(ui, i, Align::Min, &mut order);
@@ -2221,9 +2231,13 @@ impl App {
                                 RichText::new(state_text(active)),
                             ];
                             for (i, value) in texts.into_iter().enumerate() {
-                                row.col(|ui| drawn.values[i].push(ui.label(value).rect));
+                                row.col(|ui| {
+                                    data_cell(ui);
+                                    drawn.values[i].push(ui.label(value).rect);
+                                });
                             }
                             row.col(|ui| {
+                                data_cell(ui);
                                 if delete_button(ui, elevated, None, hint) {
                                     delete = Some(p.clone());
                                 }
@@ -2340,7 +2354,7 @@ impl App {
                         ui.push_id(("nm_profile", gi), |ui| {
                             table_builder(ui, "routeworker_profile", &cols)
                                 .vscroll(false)
-                                .header(ROW_HEIGHT + 2.0, |mut header| {
+                                .header(worker_ui::table::HEADER_HEIGHT, |mut header| {
                                     for i in 0..cols.len() {
                                         header.col(|ui| {
                                             let r = cols.heads.cell(ui, i, Align::Min, &mut order);
@@ -2363,6 +2377,7 @@ impl App {
                                             }
                                         };
                                         row.col(|ui| {
+                                            data_cell(ui);
                                             let r = unbroken_value(
                                                 ui,
                                                 RichText::new(e.dest_text()).monospace(),
@@ -2370,6 +2385,7 @@ impl App {
                                             push(0, r.rect);
                                         });
                                         row.col(|ui| {
+                                            data_cell(ui);
                                             let r = match e.gateway {
                                                 Some(gw) => unbroken_value(
                                                     ui,
@@ -2384,6 +2400,7 @@ impl App {
                                             push(1, r.rect);
                                         });
                                         row.col(|ui| {
+                                            data_cell(ui);
                                             let r = match e.metric {
                                                 Some(m) => ui.label(m.to_string()),
                                                 None => ui
@@ -2395,6 +2412,7 @@ impl App {
                                             push(2, r.rect);
                                         });
                                         row.col(|ui| {
+                                            data_cell(ui);
                                             let attrs = entry_attrs(e);
                                             let r = if attrs.is_empty() {
                                                 ui.label(text::EMPTY)
@@ -2408,9 +2426,11 @@ impl App {
                                             push(3, r.rect);
                                         });
                                         row.col(|ui| {
+                                            data_cell(ui);
                                             push(4, ui.label(state_text(active)).rect);
                                         });
                                         row.col(|ui| {
+                                            data_cell(ui);
                                             let locked = group.locked.as_deref();
                                             if delete_button(ui, can_edit, locked, hint) {
                                                 delete = Some(e.clone());
@@ -2533,6 +2553,7 @@ impl App {
                 .selected_text(selected_text)
                 .width(ui.available_width())
                 .show_ui(ui, |ui| {
+                    widgets::menu_items(ui);
                     ui.selectable_value(&mut form.if_index, None, t("form.interface_auto"));
                     for iface in &self.interfaces {
                         ui.selectable_value(&mut form.if_index, Some(iface.index), iface.label());
@@ -2540,11 +2561,19 @@ impl App {
                 });
         });
         grid.row(ui, labels[4], Some(t("form.metric_tip")), None, |ui| {
-            let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-            ui.add_sized(
-                size,
-                egui::DragValue::new(&mut form.metric).range(0..=self.caps.max_metric),
-            );
+            let r = text_input(ui, &mut form.metric_text, "", false);
+            if r.changed() {
+                form.metric_text.retain(|c| c.is_ascii_digit());
+                if let Ok(n) = form.metric_text.parse::<u64>() {
+                    form.metric = u32::try_from(n)
+                        .unwrap_or(u32::MAX)
+                        .min(self.caps.max_metric);
+                }
+            }
+            // 칸을 떠나면 글자를 실제 값으로 맞춘다 (빈 칸·범위 밖 값).
+            if r.lost_focus() {
+                form.metric_text = form.metric.to_string();
+            }
         });
         if self.caps.interface_metric {
             // 메트릭 설명은 보통 글자색이다 (크레이트 `hint` 는 흐린 글이라 쓰지 않는다).
@@ -2558,7 +2587,8 @@ impl App {
             grid.row(ui, labels[5], None, None, |ui| {
                 // 칸의 폭을 넘지 않게 글자를 줄 바꿈한다 (창 폭은 고정이다).
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                ui.checkbox(
+                widgets::checkbox(
+                    ui,
                     &mut form.persistent,
                     t(match self.caps.persistent_mode {
                         PersistentMode::Registry => "form.persistent_check_registry",
@@ -2792,7 +2822,7 @@ impl App {
         }
     }
 
-    /// 정보 창 (`Dialog::show_plain`: 버튼 줄 없음, 제목 줄의 닫기와 Esc 로 닫음). 제목 줄이 앱 이름을 말하므로
+    /// 정보 창 (`Dialog::show_plain`: 카드 아래 [닫기] 하나, Esc 로도 닫음). 카드 위의 제목이 앱 이름을 말하므로
     /// 본문에서 되풀이하지 않는다 (TXT-2). 이름표·값은 격자로 보인다 (FRM-7). 가로선은 쓰지 않는다 (SPC-3).
     /// 창의 자리를 돌려준다 (화면 시험: 작은 앱 창 안에 드는지, WIN-1·SPC-2).
     fn about_dialog(&mut self, ctx: &egui::Context) -> Option<DialogDrawn> {
@@ -2818,9 +2848,12 @@ impl App {
         let mut open = true;
         let mut open_failed: Option<Error> = None;
         let mut content = Rect::NOTHING;
-        // 앱 창이 작으면 본문만 스크롤하고 창은 앱 창 가장자리에서 12 떨어진다 (크레이트 `Dialog`).
-        let shown =
-            Dialog::new("routeworker_about", &title, ABOUT_W).show_plain(ctx, &mut open, |ui| {
+        // 앱 창이 작으면 본문만 스크롤하고 창은 앱 창 가장자리에서 16 떨어진다 (크레이트 `Dialog`).
+        let shown = Dialog::new("routeworker_about", &title, ABOUT_W).show_plain(
+            ctx,
+            &mut open,
+            t("common.btn_close"),
+            |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add(egui::Image::new((icon.id(), egui::vec2(72.0, 72.0))));
                     ui.label(tf(
@@ -2861,7 +2894,10 @@ impl App {
                         let resp = ui
                             .add_enabled(
                                 notices.is_some(),
-                                egui::Button::new(t("about.btn_open_notices")),
+                                egui::Button::new(widgets::button_text(
+                                    ui,
+                                    t("about.btn_open_notices"),
+                                )),
                             )
                             .on_disabled_hover_text(notices_missing_text());
                         if resp.clicked()
@@ -2885,7 +2921,8 @@ impl App {
                     ui.hyperlink_to(t("about.repository"), REPO_URL);
                 });
                 content = ui.min_rect();
-            });
+            },
+        );
         if let Some(e) = open_failed {
             self.status = Some(Err(e));
         }
@@ -2906,7 +2943,7 @@ impl App {
         let mut lang = self.settings.lang;
         let mut content = Rect::NOTHING;
         let shown = Dialog::new("routeworker_settings", t("settings.title"), SETTINGS_W)
-            .show_plain(ctx, &mut open, |ui| {
+            .show_plain(ctx, &mut open, t("common.btn_close"), |ui| {
                 let labels = [t("settings.lang")];
                 let label_w = FormGrid::label_width_for(ui, &labels);
                 let input_w =
@@ -2917,6 +2954,7 @@ impl App {
                         .selected_text(lang_setting_name(lang))
                         .width(ui.available_width())
                         .show_ui(ui, |ui| {
+                            widgets::menu_items(ui);
                             for v in LangSetting::ALL {
                                 ui.selectable_value(&mut lang, v, lang_setting_name(v));
                             }
@@ -2937,6 +2975,13 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}
+
+impl App {
+    /// 한 프레임: 도구 줄·상태 줄·가운데 영역과 창들. (`eframe::App::ui` 는 이것을 부른다. 시험은 `Frame` 없이 부른다.)
+    fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // 작업 스레드(Linux: NM 조회, 변경)의 결과. Windows 에는 작업 스레드가 없다.
         self.poll_background();
@@ -2981,20 +3026,38 @@ impl eframe::App for App {
             ctx.request_repaint_after(AUTO_REFRESH_INTERVAL);
         }
 
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            self.toolbar(ui);
-        });
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.add_space(3.0);
-            self.status_bar(ui);
-            ui.add_space(3.0);
-        });
-        egui::CentralPanel::default().show(ui, |ui| match self.tab {
-            Tab::Active => {
-                self.active_table(ui);
+        // 창이 떠 있는 동안 뒤의 영역은 반응하지 않는다 (SRF-2). 뿌리 `Ui` 가 아니라 판마다 끈다: 뿌리를 끄면
+        // 판의 바탕이 반투명으로 그려져 가림막과 겹쳐 뒤가 너무 어두워진다.
+        egui::Panel::top("toolbar")
+            .frame(worker_ui::theme::bar_frame(&ctx))
+            .show(ui, |ui| {
+                if dialog_open {
+                    ui.disable();
+                }
+                self.toolbar(ui);
+            });
+        egui::Panel::bottom("status")
+            .frame(worker_ui::theme::bar_frame(&ctx))
+            .show(ui, |ui| {
+                if dialog_open {
+                    ui.disable();
+                }
+                // 한 줄의 글만 있는 띠라 컨트롤 높이(30)가 아니라 글줄 높이로 둔다: 띠 높이가 STATUS_HEIGHT 다.
+                let line = ui.text_style_height(&TextStyle::Body);
+                ui.spacing_mut().interact_size.y = line;
+                self.status_bar(ui);
+            });
+        egui::CentralPanel::default().show(ui, |ui| {
+            if dialog_open {
+                ui.disable();
             }
-            Tab::Persistent => {
-                self.persistent_table(ui);
+            match self.tab {
+                Tab::Active => {
+                    self.active_table(ui);
+                }
+                Tab::Persistent => {
+                    self.persistent_table(ui);
+                }
             }
         });
 
@@ -3002,6 +3065,7 @@ impl eframe::App for App {
         self.confirm_dialog(&ctx);
         self.about_dialog(&ctx);
         self.settings_dialog(&ctx);
+        worker_ui::focus::paint_ring(&ctx);
     }
 }
 
@@ -3081,11 +3145,18 @@ fn plain_drawn<R>(s: &worker_ui::dialog::PlainDialogResponse<R>, content: Rect) 
     DialogDrawn {
         window: s.window,
         primary: Rect::NOTHING,
-        cancel: Rect::NOTHING,
+        cancel: s.close,
         body: s.body,
         scrolls: s.scrolls,
         content,
     }
+}
+
+/// 표의 값 칸: 라벨의 보통 글자색을 데이터 색(강한 글자색)으로 바꾼다 (RULES 6: 표·값은 강한 글자색, 이름표·본문은
+/// 보통 색). 흐린 글·상태색처럼 글자에 따로 정한 색은 그대로다.
+fn data_cell(ui: &mut egui::Ui) {
+    let strong = ui.visuals().strong_text_color();
+    ui.visuals_mut().widgets.noninteractive.fg_stroke.color = strong;
 }
 
 /// 표에 그린 머리와 값의 자리 (화면 시험이 RULES LOG-1·LOG-2 를 `assert_table_columns` 로 본다).
@@ -3328,9 +3399,16 @@ fn paint_cell_selection(
 /// 영구 표의 삭제 버튼. 막혔으면 까닭(`locked`, 없으면 `hint`)을 툴팁으로 보인다 (BTN-4). 눌렸는지 돌려준다.
 fn delete_button(ui: &mut egui::Ui, can_edit: bool, locked: Option<&str>, hint: &str) -> bool {
     let job = icon_label(ui, Icon::Trash, ICON_SMALL, t("common.btn_delete"));
-    ui.add_enabled(can_edit && locked.is_none(), egui::Button::new(job))
-        .on_disabled_hover_text(locked.unwrap_or(hint))
-        .clicked()
+    // 표 행(24)보다 크면 행이 늘어난다 (LOG-6): 버튼을 행 높이에 맞춘다.
+    ui.scope(|ui| {
+        let line = ui.text_style_height(&TextStyle::Button);
+        ui.spacing_mut().button_padding.y = ((ROW_HEIGHT - line) / 2.0).floor().max(0.0);
+        ui.spacing_mut().interact_size.y = ROW_HEIGHT;
+        ui.add_enabled(can_edit && locked.is_none(), egui::Button::new(job))
+            .on_disabled_hover_text(locked.unwrap_or(hint))
+            .clicked()
+    })
+    .inner
 }
 
 /// 삭제 버튼의 폭 (영구 표 마지막 열의 처음 폭).
@@ -4250,7 +4328,8 @@ mod tests {
                     if let Some(head) = table.headings.first() {
                         let gap = head.top() - bar.filter_bottom;
                         // 프로필 목록은 머리 위에 이름과 이름표·값 줄이 먼저 온다.
-                        let most = if linux { 140.0 } else { 24.0 };
+                        // (표 머리가 26 에서 28 로 커져 머리 글이 1 아래로 선다.)
+                        let most = if linux { 142.0 } else { 26.0 };
                         assert!(
                             (0.0..=most).contains(&gap),
                             "{at}: the list starts {gap} below the slot"
@@ -4477,14 +4556,15 @@ mod tests {
             );
             assert!(
                 d.primary.right() <= d.window.right()
-                    && d.window.right() - d.primary.right() < 20.0,
+                    && d.window.right() - d.primary.right()
+                        < worker_ui::card::CARD_PADDING as f32 + 4.0,
                 "{case}: primary {:?} at the right of {:?}",
                 d.primary,
                 d.window
             );
             let filled = shapes(&out).into_iter().any(|s| match s {
                 egui::Shape::Rect(r) => {
-                    r.fill == pal.accent_fill && r.rect.contains(d.primary.center())
+                    r.fill == pal.primary_fill && r.rect.contains(d.primary.center())
                 }
                 _ => false,
             });
@@ -4799,7 +4879,7 @@ mod tests {
         assert_eq!(drawn[0], drawn[1], "the view segment is drawn either way");
     }
 
-    /// 높이 420 의 앱 창(최소 크기)에서 대화 창은 앱 창 안에 들고 가장자리와 12 떨어진다. 넘치는 내용은 본문이
+    /// 높이 420 의 앱 창(최소 크기)에서 대화 창은 앱 창 안에 들고 가장자리와 16 떨어진다. 넘치는 내용은 본문이
     /// 스크롤하고, 스크롤하지 않으면 내용이 본문 안에 다 든다. 내용은 창 폭을 넘지 않고, [취소][기본] 은 창 안에서
     /// 본문 아래에 있어 가려지지 않는다 (WIN-1, SPC-2 U-5, 크레이트 `Dialog`). 글꼴 높이가 다른 OS 를 생각해 글자
     /// 크기를 1.0·1.3 배로 본다. 정보 창, 설정 창, 새 라우트 창(두 OS 꼴), 여러 라우트 삭제 확인 창.
@@ -4858,7 +4938,7 @@ mod tests {
                         let at = format!("{lang:?} {size:?} x{scale} {case}");
                         let margin = worker_ui::dialog::DIALOG_SCREEN_MARGIN;
                         let tol = 0.5;
-                        // 실제로 그려진 글자 도형은 (자른 영역과 겹친 보이는 부분이) 앱 창 가장자리에서 12 안쪽이다.
+                        // 실제로 그려진 글자 도형은 (자른 영역과 겹친 보이는 부분이) 앱 창 가장자리에서 16 안쪽이다.
                         // 창의 rect 만 재면 내용이 창 밖에 그려지는 것을 놓친다.
                         let inside = Rect::from_min_max(
                             egui::pos2(margin - tol, margin - tol),

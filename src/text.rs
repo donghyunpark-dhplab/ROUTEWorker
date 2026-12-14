@@ -38,7 +38,7 @@ pub const MASK: &str = "mask";
 pub const KEY_F5: &str = "F5";
 pub const KEY_DELETE: &str = "Del";
 
-/// 해당 없는 칸의 빈 값 (GLOSSARY G-35, en dash). 공용 크레이트 worker-ui 0.2.0 에는 이 값이 없어 여기 둔다.
+/// 해당 없는 칸의 빈 값 (GLOSSARY G-35, en dash). 공용 크레이트 worker-ui 0.4.0 에는 이 값이 없어 여기 둔다.
 pub const EMPTY: &str = "\u{2013}";
 /// 상태 표시줄·한 줄 요약의 항목 구분 (RULES STS-1): 공용 크레이트의 값.
 pub const SEP: &str = worker_ui::status_bar::STATUS_SEPARATOR;

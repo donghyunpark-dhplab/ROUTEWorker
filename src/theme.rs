@@ -4,7 +4,7 @@
 //!   고른 것·켠 것·선택한 것·기본 버튼에만 쓴다 (RULES COL-1).
 //! - 상태색(초록·노랑·빨강·회색), 경고·오류 글자색, 입력 칸 테두리는 시리즈 공통 값이다(`worker_ui::theme`).
 //!   RouteWorker 에 따로 두던 상태색 상수는 없앴다.
-//! - 테마 설정은 없다: 시스템 설정을 따른다 (`ThemePreference::System`).
+//! - 테마 설정은 없다: 시스템 설정을 따른다 (`ThemePreference::System`). 시험·캡처용 환경 변수 `ROUTEWORKER_THEME=light|dark` 만 이를 덮는다.
 
 use eframe::egui::{self, Color32, ThemePreference};
 use worker_ui::theme::{Accent, ThemeColor};
@@ -27,11 +27,29 @@ pub const ROUTE_ACCENT: Accent = Accent {
         Color32::from_rgb(0xEF, 0xF6, 0xFF),
         Color32::from_rgb(0x17, 0x25, 0x54),
     ),
+    // 기본 버튼의 꽉 찬 바탕 (RULES 6): 밝은 테마 파랑 700, 어두운 테마는 조금 밝은 파랑.
+    solid: ThemeColor::new(
+        Color32::from_rgb(0x1D, 0x4E, 0xD8),
+        Color32::from_rgb(0x2F, 0x6B, 0xEB),
+    ),
 };
+
+/// 시험·화면 캡처용 환경 변수: `light` 나 `dark` 면 시스템 설정 대신 그 테마로 연다 (사용자 기능 아님).
+pub const THEME_ENV: &str = "ROUTEWORKER_THEME";
 
 /// 시스템 테마를 따르고, 두 테마에 RouteWorker 강조색과 시리즈의 글자 크기·위젯 모양을 준다.
 pub fn apply(ctx: &egui::Context) {
-    worker_ui::theme::apply(ctx, ThemePreference::System, ROUTE_ACCENT);
+    let env = std::env::var(THEME_ENV).ok();
+    worker_ui::theme::apply(ctx, preference(env.as_deref()), ROUTE_ACCENT);
+}
+
+/// 환경 변수 값 → 테마 설정: `light`·`dark`(대소문자 무시) 외에는 시스템.
+fn preference(env: Option<&str>) -> ThemePreference {
+    match env.map(str::to_ascii_lowercase).as_deref() {
+        Some("light") => ThemePreference::Light,
+        Some("dark") => ThemePreference::Dark,
+        _ => ThemePreference::System,
+    }
 }
 
 #[cfg(test)]
@@ -54,6 +72,14 @@ mod tests {
                 ("#EFF6FF".into(), "#172554".into()),
             ]
         );
+    }
+
+    #[test]
+    fn the_theme_env_picks_light_or_dark() {
+        assert_eq!(preference(Some("Dark")), ThemePreference::Dark);
+        assert_eq!(preference(Some("light")), ThemePreference::Light);
+        assert_eq!(preference(Some("blue")), ThemePreference::System);
+        assert_eq!(preference(None), ThemePreference::System);
     }
 
     #[test]
