@@ -28,6 +28,11 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.0" date="2026-12-14">
+      <description>
+        <p>A new look shared with the other DHPLab Worker apps (WorkerUI 0.4.0): white working area with grey toolbar and status bands, dialogs as cards over the dimmed window, 24-pixel table rows, and a focus ring for the keyboard. The metric field is a text field for a number.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-08">
       <description>
         <p>English screens and a language choice in Settings. The look follows the DHPLab Worker series (shared WorkerUI crate): toolbar, dialogs, table headings and the selected row. Wide tables scroll sideways in a narrow window, and scroll bars show while content overflows.</p>
