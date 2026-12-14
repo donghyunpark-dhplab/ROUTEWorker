@@ -1954,25 +1954,31 @@ impl App {
                             row.col(|ui| {
                                 data_cell(ui);
                                 paint(ui, true);
-                                let r = unbroken_value(ui, cell(&cells.dest, true));
+                                let r =
+                                    mono_cell(ui, |ui| unbroken_value(ui, cell(&cells.dest, true)));
                                 drawn.values[0].push(r.rect);
                             });
                             row.col(|ui| {
                                 data_cell(ui);
                                 paint(ui, false);
-                                drawn.values[1].push(ui.label(cell(&cells.mask, true)).rect);
+                                let r = mono_cell(ui, |ui| ui.label(cell(&cells.mask, true)));
+                                drawn.values[1].push(r.rect);
                             });
                             row.col(|ui| {
                                 data_cell(ui);
                                 paint(ui, false);
                                 let r = match &cells.gateway {
-                                    GatewayCell::Address(a) => unbroken_value(ui, cell(a, true)),
+                                    GatewayCell::Address(a) => {
+                                        mono_cell(ui, |ui| unbroken_value(ui, cell(a, true)))
+                                    }
                                     GatewayCell::Multipath { text, hops } => {
                                         unbroken_value(ui, cell(text, false)).on_hover_text(hops)
                                     }
                                     // nexthop 객체 번호는 `ip route` 의 원문 표기다 (LOG-4).
-                                    GatewayCell::Nhid(id) => unbroken_value(ui, cell(id, true))
-                                        .on_hover_text(t("table.ip_route_note")),
+                                    GatewayCell::Nhid(id) => {
+                                        mono_cell(ui, |ui| unbroken_value(ui, cell(id, true)))
+                                            .on_hover_text(t("table.ip_route_note"))
+                                    }
                                     GatewayCell::Empty => ui.label(cell(text::EMPTY, false)),
                                     // 게이트웨이를 거치지 않는 라우트. 링크 연결 상태와는 무관하다 (용어 툴팁, FRM-6).
                                     GatewayCell::OnLink => {
@@ -2233,7 +2239,12 @@ impl App {
                             for (i, value) in texts.into_iter().enumerate() {
                                 row.col(|ui| {
                                     data_cell(ui);
-                                    drawn.values[i].push(ui.label(value).rect);
+                                    let r = if i < 3 {
+                                        mono_cell(ui, |ui| ui.label(value))
+                                    } else {
+                                        ui.label(value)
+                                    };
+                                    drawn.values[i].push(r.rect);
                                 });
                             }
                             row.col(|ui| {
@@ -2378,19 +2389,23 @@ impl App {
                                         };
                                         row.col(|ui| {
                                             data_cell(ui);
-                                            let r = unbroken_value(
-                                                ui,
-                                                RichText::new(e.dest_text()).monospace(),
-                                            );
+                                            let r = mono_cell(ui, |ui| {
+                                                unbroken_value(
+                                                    ui,
+                                                    RichText::new(e.dest_text()).monospace(),
+                                                )
+                                            });
                                             push(0, r.rect);
                                         });
                                         row.col(|ui| {
                                             data_cell(ui);
                                             let r = match e.gateway {
-                                                Some(gw) => unbroken_value(
-                                                    ui,
-                                                    RichText::new(gw.to_string()).monospace(),
-                                                ),
+                                                Some(gw) => mono_cell(ui, |ui| {
+                                                    unbroken_value(
+                                                        ui,
+                                                        RichText::new(gw.to_string()).monospace(),
+                                                    )
+                                                }),
                                                 None => term_label(
                                                     ui,
                                                     text::ON_LINK,
@@ -3159,6 +3174,31 @@ fn data_cell(ui: &mut egui::Ui) {
     ui.visuals_mut().widgets.noninteractive.fg_stroke.color = strong;
 }
 
+/// 고정폭 글꼴의 글자는 줄 상자 안에서 보통 글꼴보다 위로 앉는다(Consolas 는 약 3px): 같은 행의 두 글꼴이 가운데 줄이
+/// 어긋나 보인다 (LOG-6). 두 글꼴의 숫자 모양(잉크) 가운데가 줄 상자 가운데에서 떨어진 차이만큼 고정폭 칸을 아래로
+/// 내려 맞춘다 (정수 픽셀). 글꼴마다 다른 값이라 지금 쓰는 글꼴로 잰다.
+fn mono_drop(ui: &egui::Ui) -> f32 {
+    let ink_offset = |font: egui::FontId| -> f32 {
+        ui.fonts_mut(|f| {
+            let galley = f.layout_no_wrap("0123456789".to_owned(), font, egui::Color32::WHITE);
+            let rect = galley.rect;
+            let shape =
+                egui::epaint::TextShape::new(egui::Pos2::ZERO, galley, egui::Color32::WHITE);
+            shape.visual_bounding_rect().center().y - rect.center().y
+        })
+    };
+    let plain = ink_offset(TextStyle::Body.resolve(ui.style()));
+    let mono = ink_offset(TextStyle::Monospace.resolve(ui.style()));
+    (plain - mono).round().clamp(0.0, 6.0)
+}
+
+/// 고정폭 값 하나를 `mono_drop` 만큼 내려 그린다 (칸 안의 가운데 맞춤은 그대로).
+fn mono_cell<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let rect = ui.max_rect().translate(egui::vec2(0.0, mono_drop(ui)));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()));
+    add(&mut child)
+}
+
 /// 표에 그린 머리와 값의 자리 (화면 시험이 RULES LOG-1·LOG-2 를 `assert_table_columns` 로 본다).
 #[derive(Default)]
 #[cfg_attr(not(test), allow(dead_code))]
@@ -3348,6 +3388,8 @@ fn table_hscroll<R>(
 /// 열 사이 간격(`item_spacing.x`)을 바꾸므로 `ui` 는 표만 담은 scope 여야 한다.
 fn table_builder<'a>(ui: &'a mut egui::Ui, id: &str, cols: &TableColumns) -> TableBuilder<'a> {
     ui.spacing_mut().item_spacing.x = cols.builder.spacing;
+    // 행 사이에 틈을 두지 않는다: 행의 쌓는 간격이 ROW_HEIGHT 그대로다 (LOG-6). 줄무늬·선택 칠도 행을 꽉 채운다.
+    ui.spacing_mut().item_spacing.y = 0.0;
     let n = cols.len();
     let firsts: Vec<i32> = cols.builder.widths[..n.saturating_sub(1)]
         .iter()
@@ -5176,5 +5218,86 @@ mod tests {
         );
         // 두 줄: 띠 여백 2×8 + 버튼 줄 30 + 필터 줄 34 + 줄 사이.
         assert!((toolbar - 89.0).abs() <= 1.0, "toolbar band {toolbar}");
+    }
+
+    /// 표 행: 쌓는 간격은 정확히 24 (행 사이 틈 없음, LOG-6), 같은 행의 고정폭·보통 글꼴 칸은 세로 가운데가 같다.
+    /// 세 표(활성, 영구 레지스트리, 영구 프로필).
+    #[test]
+    fn table_rows_are_24_apart_and_cells_share_a_centre() {
+        for linux in [false, true] {
+            let ctx = screen_ctx();
+            let mode = if linux {
+                PersistentMode::Profiles
+            } else {
+                PersistentMode::Registry
+            };
+            let mut app = test_app(&ctx, linux, mode);
+            for i in 0..10u32 {
+                app.routes.push(gw_route(
+                    &format!("10.0.{i}.0"),
+                    24,
+                    Some("192.0.2.254"),
+                    1,
+                    10 + i,
+                    RouteKind::Static,
+                ));
+                app.persistent.push(PersistentRoute {
+                    dest: format!("10.1.{i}.0").parse().unwrap(),
+                    mask: "255.255.255.0".parse().unwrap(),
+                    gateway: "192.0.2.254".parse().unwrap(),
+                    metric: 10,
+                    value_name: format!("v{i}"),
+                });
+            }
+            app.notes = vec![RouteNotes::default(); app.routes.len()];
+            let mut tables = Vec::new();
+            let (d, out) = draw_table(&ctx, &mut app, App::active_table);
+            tables.push(("active", d, out));
+            if !linux {
+                let (d, out) = draw_table(&ctx, &mut app, App::persistent_table);
+                tables.push(("registry", d, out));
+            }
+            for (name, d, out) in tables {
+                let mono = 0;
+                let rows = d.values[mono].len();
+                assert!(rows >= 5, "{name}: {rows} rows");
+                for r in 1..rows {
+                    let pitch = d.values[mono][r].center().y - d.values[mono][r - 1].center().y;
+                    assert!(
+                        (pitch - ROW_HEIGHT).abs() < 0.6,
+                        "{name} linux {linux}: pitch {pitch}"
+                    );
+                }
+                // 같은 행의 두 글꼴의 글자 모양(잉크) 가운데 (표 머리 아래의 숫자 든 글만).
+                let body_top = d.headings[0].bottom();
+                let mut inks = Vec::new();
+                for s in shapes(&out) {
+                    if let egui::Shape::Text(t) = s {
+                        let fam = t.galley.job.sections[0].format.font_id.family.clone();
+                        let row = t.galley.rect.translate(t.pos.to_vec2());
+                        let digits = t.galley.text().chars().any(|c| c.is_ascii_digit());
+                        if row.center().y > body_top + 3.0 && digits {
+                            let mono = fam == egui::FontFamily::Monospace;
+                            inks.push((mono, row.center().y, t.visual_bounding_rect().center().y));
+                        }
+                    }
+                }
+                let mut compared = 0;
+                for &(_, row_y, ink) in inks.iter().filter(|i| i.0) {
+                    let plain = inks
+                        .iter()
+                        .filter(|i| !i.0 && (i.1 - row_y).abs() < 12.0)
+                        .min_by(|a, b| (a.1 - row_y).abs().total_cmp(&(b.1 - row_y).abs()));
+                    if let Some(&(_, _, plain_ink)) = plain {
+                        compared += 1;
+                        assert!(
+                            (ink - plain_ink).abs() <= 1.0,
+                            "{name} linux {linux}: mono ink {ink} vs plain {plain_ink}"
+                        );
+                    }
+                }
+                assert!(compared >= 5, "{name} linux {linux}: {compared}");
+            }
+        }
     }
 }
